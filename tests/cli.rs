@@ -1509,3 +1509,12 @@ end procedure
     assert_eq!(code, 0, "{}", stdout);
     assert!(stdout.contains("1 passed, 0 failed"), "{}", stdout);
 }
+
+#[test]
+fn version_flag_prints_the_version() {
+    for flag in ["--version", "-v", "version"] {
+        let (code, stdout, _) = globw(&[flag]);
+        assert_eq!(code, 0);
+        assert_eq!(stdout.trim(), format!("gw {}", globw::version()));
+    }
+}

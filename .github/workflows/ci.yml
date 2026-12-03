@@ -66,6 +66,9 @@ jobs:
 
       - name: Build (release)
         run: cargo build --release --bins
+        env:
+          # on a version tag the binaries report it (gw --version); otherwise empty
+          GLOBW_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
 
       # Dev profile (panic=unwind): release sets panic=abort, which clashes with
       # the test harness's unwinding when building the integration tests.

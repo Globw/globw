@@ -147,6 +147,10 @@ fn run() -> Result<(), String> {
             println!("{}", help());
             Ok(())
         }
+        ["--version"] | ["-v"] | ["version"] => {
+            println!("gwget {}", globw::version());
+            Ok(())
+        }
         ["publish"] => do_publish(&home, "."),
         ["publish", dir] => do_publish(&home, dir),
         ["install", name] | ["add", name] => do_install(&home, name),

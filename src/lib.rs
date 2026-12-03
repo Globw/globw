@@ -35,6 +35,15 @@ use std::io::{BufRead, Write};
 
 pub use errors::{Error, SourceFile};
 
+/// This build's version: the release tag the CI built it from (GLOBW_VERSION,
+/// "v0.1.8" -> "0.1.8"), or the next unreleased version for a local build.
+pub fn version() -> &'static str {
+    match option_env!("GLOBW_VERSION") {
+        Some(v) if !v.is_empty() => v.strip_prefix('v').unwrap_or(v),
+        _ => "0.1.8-dev",
+    }
+}
+
 /// Compiles source text to bytecode, or returns every error found. Imported
 /// modules are looked for in the current folder.
 pub fn compile(source: &str) -> Result<bytecode::Module, Vec<Error>> {

@@ -2,6 +2,8 @@
 
 ## 0.1.8 — unreleased
 
+- `gw --version` and `gwget --version` print the version: the release tag for
+  a release build, the next version with `-dev` for a local one.
 - **Tests**: `gw test` runs every procedure named `test_...` in the `*_test.gw`
   and `test_*.gw` files of a folder, each on its own (the file's main part
   first, to set things up), with `expect(condition)` and

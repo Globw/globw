@@ -1563,6 +1563,7 @@ gw --repl                start an interactive REPL (declarations, assignments an
                          function/class definitions persist across lines, a bare
                          expression prints its value, and multi-line blocks such as
                          for/if/function are read until their matching end)
+gw --version             print the version (gwget --version too)
 gw test [paths]          run the tests (procedures test_... in *_test.gw and test_*.gw
                          files), each on its own; status 1 if one fails
 gw fmt program.gw        re-indent the file in place (four spaces per block level);
