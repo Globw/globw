@@ -2,6 +2,10 @@
 
 ## 0.1.8 — unreleased
 
+- **Benchmarks**: `bench/full.py` measures every test in Globw, Python, C++, Go
+  and Java for speed (median of 5 after a warm-up, with the spread), peak memory
+  and lines of code (in each language's standard layout); `bench/README.md`
+  re-measured with it.
 - `gw --version` and `gwget --version` print the version: the release tag for
   a release build, the next version with `-dev` for a local one.
 - **Tests**: `gw test` runs every procedure named `test_...` in the `*_test.gw`

@@ -6,9 +6,10 @@ computation, not the start of the process, decides. Two fair comparisons:
   max vs max    every core: Globw with its JIT, as `import jit` runs it, against
                 Go parallelised by hand with goroutines (the *_par programs)
 
-Runs are interleaved and the best of 9 is kept. Build the Go side first: build.bat.
+Runs are interleaved; the median of 9 is kept. Build the Go side first: build.bat.
 """
 import os
+import statistics
 import subprocess
 import time
 
@@ -30,12 +31,13 @@ for name, label in [("sumb", "Sum loop, 2 billion steps"), ("mandel", "Mandelbro
     gw = [GW, os.path.join(HERE, name + ".gw")]
     go1 = [os.path.join(HERE, "go", name + ".exe")]
     gop = [os.path.join(HERE, "go", name + "_par.exe")]
-    best = {"g1": 9e9, "c1": 9e9, "g": 9e9, "c": 9e9}
+    times = {"g1": [], "c1": [], "g": [], "c": []}
     outs = set()
     for _ in range(9):
         for key, cmd, env in (("g1", gw, ONE), ("c1", go1, None), ("g", gw, JIT), ("c", gop, None)):
             t, out = run(cmd, env)
-            best[key] = min(best[key], t)
+            times[key].append(t)
             outs.add(out)
+    best = {k: statistics.median(v) for k, v in times.items()}
     same = "" if len(outs) == 1 else "  (RESULTS DIFFER)"
     print(f"| {label} | {best['g1']:.3f} s | {best['c1']:.3f} s | {best['g']:.3f} s | {best['c']:.3f} s |{same}")

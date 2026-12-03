@@ -1,7 +1,7 @@
 """Globw at full power (import jit + nungw) against Python at full power with no
 library outside the standard one: CPython 3.14 with its JIT (PYTHON_JIT=1), each
-test written in the fastest form the standard library allows. Best of 3."""
-import os, subprocess, sys, time
+test written in the fastest form the standard library allows. Median of 3."""
+import os, statistics, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 GW = os.path.join(HERE, "..", "..", "target", "release", "gw.exe")
 TESTS = [("fibb", "Recursive fib(35)"), ("sumb", "Sum loop, 200 million steps"), ("mandel", "Mandelbrot, 900 x 600"),
@@ -12,7 +12,7 @@ def best(cmd, env, runs=3):
     for _ in range(runs):
         t = time.perf_counter(); r = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, **env}); ts.append(time.perf_counter() - t)
         if r.returncode: return None, "ERR " + r.stderr.strip()[-200:]
-    return min(ts), r.stdout.strip()
+    return statistics.median(ts), r.stdout.strip()
 def same(a, b):
     try: x, y = float(a), float(b); return abs(x - y) <= 1e-9 * max(1, abs(x), abs(y))
     except ValueError: return a == b

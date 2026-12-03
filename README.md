@@ -58,7 +58,8 @@ gw hello.gw
 - **Fast, and faster when you ask** — a register bytecode VM, and `import jit`
   for the programs that need speed: hot code becomes machine code, plain loops
   run on every core by themselves, with the same results and errors. On par with
-  Go, 10-850× CPython. Every number, the machine and how to reproduce it:
+  Go, and 8-785× CPython on all but one test (the sieve: 1.4×). Speed, memory and
+  lines of code against Python, C++, Go and Java, the machine and how to reproduce it:
   [`bench/README.md`](bench/README.md).
 - **Tests built in** — `gw test` runs every `test_...` procedure of your
   `*_test.gw` files, each on its own, with `expect` and `expect_equal`.

@@ -802,7 +802,7 @@ whole activation chain such as `nungw.tanh(h + b)` collapses into one pass.
 
 **Speed.** On a 10-million element array, against NumPy (16 cores):
 - `nungw.sum_squares(a)` runs in ~0.36 ms, vs NumPy `np.sum(a**2)` ~14 ms and `np.einsum` ~2 ms.
-- the fused expression `nungw.sqrt(a) * 1.5 - a / 3.0` runs in ~13 ms, vs ~41 ms for the same NumPy expression (~3x).
+- the fused expression `nungw.sqrt(a) * 1.5 - a / 3.0` runs in ~6 ms, vs ~37 ms for the same NumPy expression (~6x).
 
 Globw wins because the arrays are contiguous unboxed floats, the expression is
 fused and SIMD-vectorized across every core, while NumPy's element-wise operations
@@ -822,11 +822,13 @@ same library, and stays within ~2× on its own.
 
 **Reproducibility.** The figures here were measured on an **AMD Ryzen 7 9800X3D
 (8 cores / 16 threads), 32 GB RAM, Windows 11, Rust 1.99, Python 3.14 with NumPy
-2.5.4** (both current), with a release build, using the suite in `bench/bench.py`
-in the repo. On that machine the array suite runs element-wise ~4.2×, transpose
-~3.2× and reductions ~2.4× faster than NumPy, with matmul a tie; the scalar tests
-run ~1–2.6× faster than CPython. Results depend on the CPU, the core count, the
-Python/NumPy versions and the BLAS in use, so run `bench/bench.py` on your own
+2.5.4** (both current), with a release build, using the suite in `bench/full.py`
+in the repo (2026-12-03; the machine, the method and every table, with memory and
+lines of code, are in `bench/README.md`). On that machine the array tests run
+element-wise ~3.7×, transcendental functions ~5.2× and reductions ~3× faster than
+NumPy, and the matrix multiply ~1.4× faster; the interpreter alone runs the plain
+tests ~1.4–3.2× faster than CPython. Results depend on the CPU, the core count, the
+Python/NumPy versions and the BLAS in use, so run `bench/full.py` on your own
 machine to see your numbers.
 
 There is also a **GPU backend** (in the release binaries; builds from source have it
