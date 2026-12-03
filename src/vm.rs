@@ -646,6 +646,19 @@ fn is_scalar(v: &Value) -> bool {
     matches!(v, Value::Null | Value::Int(_) | Value::Real(_) | Value::Bool(_) | Value::Func(_))
 }
 
+/// Takes the value of register `s` of the frame at `rp`, for a return. An
+/// integer is rebuilt rather than moved whole (see the fast path's calls); any
+/// other value leaves "no value yet" behind.
+#[inline(always)]
+fn take(rp: *mut Value, s: crate::bytecode::Reg) -> Value {
+    // SAFETY: s is a register of the running frame (`peephole::registers_in_range`)
+    let slot = unsafe { &mut *rp.add(s as usize) };
+    match *slot {
+        Value::Int(n) => Value::Int(n),
+        _ => std::mem::replace(slot, Value::Null),
+    }
+}
+
 /// Removes the registers from `base` on (a returning frame), running a
 /// destructor only for the values that own memory.
 #[inline(always)]
@@ -676,7 +689,12 @@ fn push_frame(regs: &mut Vec<Value>, start: usize, argc: usize, n_regs: usize) {
     unsafe {
         let p = regs.as_mut_ptr();
         for k in 0..argc {
-            std::ptr::write(p.add(new_base + k), (*p.add(start + k)).clone());
+            let a = &*p.add(start + k);
+            if is_scalar(a) {
+                std::ptr::copy_nonoverlapping(a, p.add(new_base + k), 1);
+            } else {
+                std::ptr::write(p.add(new_base + k), a.clone());
+            }
         }
         for k in argc..n_regs {
             std::ptr::write(p.add(new_base + k), Value::Null);
@@ -1175,6 +1193,377 @@ impl<'m> Vm<'m> {
         }
     }
 
+    /// The interpreter's fast path: simple instructions (numbers, comparisons,
+    /// jumps, counted loops, elements of compact arrays, calls and returns), with
+    /// the frame's registers behind one pointer kept in a CPU register. It stops
+    /// on any other instruction, or on one of these that would fail, with the
+    /// state on that instruction, for the full loop to run it (and report it).
+    /// A function of its own, so it is optimised apart from the full loop.
+    #[inline(never)]
+    fn fast_path(&mut self, m: &'m Module, state: (usize, &'m [Op], usize, usize)) -> (usize, &'m [Op], usize, usize) {
+        let (mut func, mut code, mut ip, mut base) = state;
+        // SAFETY: the running frame owns registers base..base + n_regs, and
+        // `hot` is set only when every register these instructions name is
+        // below its function's n_regs (`peephole::registers_in_range`); the
+        // vector does not grow or move while this loop runs
+        let mut rp: *mut Value = unsafe { self.regs.as_mut_ptr().add(base) };
+        // the register vector, kept here while calls push and pop frames on it
+        // (its length is written back on each change, so it is always right)
+        let regs_ptr = self.regs.as_mut_ptr();
+        let regs_cap = self.regs.capacity();
+        let mut regs_len = self.regs.len();
+        macro_rules! r {
+            ($r:expr) => {
+                unsafe { &*rp.add($r as usize) }
+            };
+        }
+        // a number or bool into a register; the old value's destructor
+        // only runs when it owns memory
+        macro_rules! w {
+            ($r:expr, $v:expr) => {{
+                let v: Value = $v;
+                let slot = unsafe { &mut *rp.add($r as usize) };
+                if matches!(slot, Value::Null | Value::Int(_) | Value::Real(_) | Value::Bool(_)) {
+                    unsafe { std::ptr::write(slot, v) }
+                } else {
+                    *slot = v;
+                }
+            }};
+        }
+        macro_rules! leave {
+            () => {{
+                ip -= 1;
+                break;
+            }};
+        }
+        loop {
+            let op = code[ip];
+            ip += 1;
+            match op {
+                Op::LoadInt(d, n) => w!(d, Value::Int(n)),
+                Op::LoadReal(d, x) => w!(d, Value::Real(x)),
+                Op::LoadBool(d, b) => w!(d, Value::Bool(b)),
+                Op::Move(d, s) => {
+                    if d != s {
+                        let v = r!(s).clone();
+                        unsafe { *rp.add(d as usize) = v };
+                    }
+                }
+                Op::AddI(d, a, b) => match int(r!(a)).checked_add(int(r!(b))) {
+                    Some(n) => w!(d, Value::Int(n)),
+                    None => leave!(),
+                },
+                Op::SubI(d, a, b) => match int(r!(a)).checked_sub(int(r!(b))) {
+                    Some(n) => w!(d, Value::Int(n)),
+                    None => leave!(),
+                },
+                Op::MulI(d, a, b) => match int(r!(a)).checked_mul(int(r!(b))) {
+                    Some(n) => w!(d, Value::Int(n)),
+                    None => leave!(),
+                },
+                Op::DivI(d, a, b) => match int(r!(a)).checked_div(int(r!(b))) {
+                    Some(n) => w!(d, Value::Int(n)),
+                    None => leave!(),
+                },
+                Op::ModI(d, a, b) => match int(r!(a)).checked_rem(int(r!(b))) {
+                    Some(n) => w!(d, Value::Int(n)),
+                    None => leave!(),
+                },
+                Op::AddIImm(d, a, n) => match int(r!(a)).checked_add(n) {
+                    Some(v) => w!(d, Value::Int(v)),
+                    None => leave!(),
+                },
+                Op::SubIImm(d, a, n) => match int(r!(a)).checked_sub(n) {
+                    Some(v) => w!(d, Value::Int(v)),
+                    None => leave!(),
+                },
+                Op::MulIImm(d, a, n) => match int(r!(a)).checked_mul(n) {
+                    Some(v) => w!(d, Value::Int(v)),
+                    None => leave!(),
+                },
+                Op::DivIImm(d, a, n) => match int(r!(a)).checked_div(n) {
+                    Some(v) => w!(d, Value::Int(v)),
+                    None => leave!(),
+                },
+                Op::ModIImm(d, a, n) => match int(r!(a)).checked_rem(n) {
+                    Some(v) => w!(d, Value::Int(v)),
+                    None => leave!(),
+                },
+                Op::AddR(d, a, b) => w!(d, Value::Real(real(r!(a)) + real(r!(b)))),
+                Op::SubR(d, a, b) => w!(d, Value::Real(real(r!(a)) - real(r!(b)))),
+                Op::MulR(d, a, b) => w!(d, Value::Real(real(r!(a)) * real(r!(b)))),
+                Op::DivR(d, a, b) => {
+                    let y = real(r!(b));
+                    if y == 0.0 {
+                        leave!();
+                    }
+                    w!(d, Value::Real(real(r!(a)) / y))
+                }
+                Op::MulAddR(d, a, b, c) => w!(d, Value::Real(real(r!(a)) * real(r!(b)) + real(r!(c)))),
+                Op::MulSubR(d, a, b, c) => w!(d, Value::Real(real(r!(a)) * real(r!(b)) - real(r!(c)))),
+                Op::SubMulR(d, a, b, c) => w!(d, Value::Real(real(r!(c)) - real(r!(a)) * real(r!(b)))),
+                Op::AddRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) + x)),
+                Op::SubRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) - x)),
+                Op::MulRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) * x)),
+                Op::DivRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) / x)),
+                Op::NegI(d, s) => match int(r!(s)).checked_neg() {
+                    Some(n) => w!(d, Value::Int(n)),
+                    None => leave!(),
+                },
+                Op::NegR(d, s) => w!(d, Value::Real(-real(r!(s)))),
+                Op::Not(d, s) => w!(d, Value::Bool(!boolean(r!(s)))),
+                Op::ToReal(d, s) => w!(d, Value::Real(int(r!(s)) as f64)),
+                Op::CmpI(c, d, a, b) => w!(d, Value::Bool(compare(c, &int(r!(a)), &int(r!(b))))),
+                Op::CmpR(c, d, a, b) => w!(d, Value::Bool(compare(c, &real(r!(a)), &real(r!(b))))),
+                Op::CmpB(c, d, a, b) => w!(d, Value::Bool(compare(c, &boolean(r!(a)), &boolean(r!(b))))),
+                Op::CmpIImm(c, d, a, n) => w!(d, Value::Bool(compare(c, &int(r!(a)), &n))),
+                Op::Jump(t) => ip = t as usize,
+                Op::JumpIfFalse(c, t) => {
+                    if !boolean(r!(c)) {
+                        ip = t as usize;
+                    }
+                }
+                Op::JumpIfTrue(c, t) => {
+                    if boolean(r!(c)) {
+                        ip = t as usize;
+                    }
+                }
+                Op::JumpUnlessI(c, a, b, t) => {
+                    if !compare(c, &int(r!(a)), &int(r!(b))) {
+                        ip = t as usize;
+                    }
+                }
+                Op::JumpUnlessIImm(c, a, n, t) => {
+                    if !compare(c, &int(r!(a)), &n) {
+                        ip = t as usize;
+                    }
+                }
+                Op::JumpUnlessR(c, a, b, t) => {
+                    if !compare(c, &real(r!(a)), &real(r!(b))) {
+                        ip = t as usize;
+                    }
+                }
+                Op::JumpUnlessRImm(c, a, x, t) => {
+                    if !compare(c, &real(r!(a)), &x) {
+                        ip = t as usize;
+                    }
+                }
+                Op::ForInit { var, end, step, exit } => {
+                    let s = int(r!(step));
+                    if s == 0 {
+                        leave!();
+                    }
+                    let (v, e) = (int(r!(var)), int(r!(end)));
+                    if (s > 0 && v > e) || (s < 0 && v < e) {
+                        ip = exit as usize;
+                    }
+                }
+                Op::ForStep { var, end, step, body } => {
+                    let s = int(r!(step));
+                    // on overflow the counter is past any end value: the loop is over
+                    if let Some(v) = int(r!(var)).checked_add(s) {
+                        let e = int(r!(end));
+                        w!(var, Value::Int(v));
+                        if (s > 0 && v <= e) || (s < 0 && v >= e) {
+                            ip = body as usize;
+                        }
+                    }
+                }
+                // an element of a compact array (int, float or bool), in
+                // range and with a value; anything else goes the full way
+                Op::GetElem(d, c, i) => {
+                    let v = match r!(c) {
+                        Value::Packed(p) => {
+                            let i = int(r!(i));
+                            let p = p.borrow();
+                            if i >= 1 && (i as u64) <= p.len() as u64 {
+                                p.get(i as usize - 1)
+                            } else {
+                                Value::Null
+                            }
+                        }
+                        _ => Value::Null,
+                    };
+                    if let Value::Null = v {
+                        leave!();
+                    }
+                    w!(d, v)
+                }
+                Op::SetElem(c, i, s) => {
+                    let done = match r!(c) {
+                        Value::Packed(p) => {
+                            let i = int(r!(i));
+                            let mut p = p.borrow_mut();
+                            if i >= 1 && (i as u64) <= p.len() as u64 {
+                                p.set(i as usize - 1, r!(s));
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !done {
+                        leave!();
+                    }
+                }
+                Op::SetElemB(c, i, b) => {
+                    let done = match r!(c) {
+                        Value::Packed(p) => {
+                            let i = int(r!(i));
+                            match &mut *p.borrow_mut() {
+                                Packed::Bools(v, _) if i >= 1 && (i as u64) <= v.len() as u64 => {
+                                    v[i as usize - 1] = b as u8;
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
+                    if !done {
+                        leave!();
+                    }
+                }
+                Op::JumpUnlessElem(c, i, t) => {
+                    let e = match r!(c) {
+                        Value::Packed(p) => {
+                            let i = int(r!(i));
+                            match &*p.borrow() {
+                                Packed::Bools(v, _) if i >= 1 && (i as u64) <= v.len() as u64 => v[i as usize - 1],
+                                _ => UNSET_BOOL,
+                            }
+                        }
+                        _ => UNSET_BOOL,
+                    };
+                    match e {
+                        0 => ip = t as usize,
+                        1 => {}
+                        _ => leave!(),
+                    }
+                }
+                // a call to a compiled function: its frame on top
+                Op::Call { .. } | Op::CallAddImm { .. } => {
+                    // for CallAddImm, the argument (written below, when the call goes ahead)
+                    let (f, first, argc, dst, sum) = match op {
+                        Op::Call { func, first, argc, dst } => (func as usize, first, argc, dst, None),
+                        Op::CallAddImm { func, arg, a, k, dst } => match int(r!(a)).checked_add(k as i64) {
+                            Some(n) => (func as usize, arg, 1, dst, Some(n)),
+                            None => leave!(),
+                        },
+                        _ => unreachable!(),
+                    };
+                    let callee = &m.functions[f];
+                    let (n, argc) = (callee.n_regs as usize, argc as usize);
+                    let new_base = regs_len;
+                    let start = base + first as usize;
+                    // too deep, or no room yet for the callee's registers (or for
+                    // its frame): the full loop fails, or makes room, as usual
+                    if self.frames.len() >= MAX_CALL_DEPTH
+                        || self.frames.len() == self.frames.capacity()
+                        || regs_cap - new_base < n
+                        || argc > n
+                        || start + argc > new_base
+                    {
+                        leave!();
+                    }
+                    // SAFETY: there is room for n values past new_base (checked above);
+                    // the arguments are read below new_base; every slot up to the
+                    // new length is written before the length is set
+                    if let Some(n) = sum {
+                        w!(first, Value::Int(n));
+                    }
+                    unsafe {
+                        let p = regs_ptr;
+                        // A number is rebuilt, not copied whole: a value just written
+                        // as tag + number and read back as one block stalls the CPU
+                        // (the store cannot be forwarded to the load)
+                        if let Some(n) = sum {
+                            std::ptr::write(p.add(new_base), Value::Int(n));
+                        } else if let (1, Value::Int(n)) = (argc, &*p.add(start)) {
+                            std::ptr::write(p.add(new_base), Value::Int(*n));
+                        } else {
+                            for k in 0..argc {
+                                let a = &*p.add(start + k);
+                                if is_scalar(a) {
+                                    std::ptr::copy_nonoverlapping(a, p.add(new_base + k), 1);
+                                } else {
+                                    std::ptr::write(p.add(new_base + k), a.clone());
+                                }
+                            }
+                        }
+                        let mut q = p.add(new_base + argc);
+                        let end = p.add(new_base + n);
+                        while q < end {
+                            std::ptr::write(q, Value::Null);
+                            q = q.add(1);
+                        }
+                        regs_len = new_base + n;
+                        self.regs.set_len(regs_len);
+                    }
+                    self.frames.push(Frame { func, ip, base, dst });
+                    func = f;
+                    code = &callee.code;
+                    ip = 0;
+                    base = new_base;
+                    // SAFETY: as above, for the callee's frame (the vector did not move)
+                    rp = unsafe { regs_ptr.add(base) };
+                }
+                Op::Ret(_) | Op::RetIfIImm(..) | Op::RetAddI(..) => {
+                    if self.frames.is_empty() {
+                        leave!();
+                    }
+                    let v = match op {
+                        Op::RetIfIImm(c, a, n, s) => {
+                            if !compare(c, &int(r!(a)), &n) {
+                                continue;
+                            }
+                            take(rp, s)
+                        }
+                        Op::RetAddI(d, a, b) => match int(r!(a)).checked_add(int(r!(b))) {
+                            Some(n) => {
+                                w!(d, Value::Int(n));
+                                Value::Int(n)
+                            }
+                            None => leave!(),
+                        },
+                        Op::Ret(s) => take(rp, s),
+                        _ => unreachable!(),
+                    };
+                    let fr = self.frames.pop().expect("a caller");
+                    // the callee's registers: dropped (those that own memory), cut off
+                    // SAFETY: base..regs_len are the callee's values, each dropped
+                    // once; the length goes below them first
+                    unsafe {
+                        self.regs.set_len(base);
+                        let mut q = regs_ptr.add(base);
+                        let end = regs_ptr.add(regs_len);
+                        while q < end {
+                            if !is_scalar(&*q) {
+                                std::ptr::drop_in_place(q);
+                            }
+                            q = q.add(1);
+                        }
+                    }
+                    regs_len = base;
+                    func = fr.func;
+                    code = &m.functions[func].code;
+                    ip = fr.ip;
+                    base = fr.base;
+                    // SAFETY: the caller's frame, as above; its call's dst is one of
+                    // its registers (checked with the others)
+                    rp = unsafe { regs_ptr.add(base) };
+                    w!(fr.dst, v);
+                    if !self.handlers.is_empty() {
+                        self.drop_handlers_above();
+                    }
+                }
+                _ => leave!(),
+            }
+        }
+        (func, code, ip, base)
+    }
+
     /// Runs the program. `WATCH` builds the copy of the loop that profiles,
     /// traces or debugs; the plain copy (`false`) has none of those checks.
     // without the JIT, the hints it reads (jit_try) are set and never read
@@ -1303,6 +1692,26 @@ impl<'m> Vm<'m> {
             }};
         }
 
+        // return a value to the caller (or end the task)
+        macro_rules! ret_value {
+            ($v:expr) => {{
+                let v = $v;
+                match self.frames.pop() {
+                    Some(fr) => {
+                        release(&mut self.regs, base);
+                        func = fr.func;
+                        code = &m.functions[func].code;
+                        ip = fr.ip;
+                        base = fr.base;
+                        set!(fr.dst, v);
+                        self.drop_handlers_above();
+                        jit_try = true;
+                    }
+                    None => finish_task!(),
+                }
+            }};
+        }
+
         loop {
             // The fast path: simple instructions (numbers, comparisons, jumps,
             // counted loops) run here, with the frame's registers behind one
@@ -1310,280 +1719,7 @@ impl<'m> Vm<'m> {
             // these that would fail, leaves it with `ip` on that instruction,
             // which the full loop below then runs as usual (and reports).
             if hot {
-                // SAFETY: the running frame owns registers base..base + n_regs, and
-                // `hot` is set only when every register these instructions name is
-                // below its function's n_regs (`peephole::registers_in_range`); the
-                // vector does not grow or move while this loop runs
-                let mut rp: *mut Value = unsafe { self.regs.as_mut_ptr().add(base) };
-                macro_rules! r {
-                    ($r:expr) => {
-                        unsafe { &*rp.add($r as usize) }
-                    };
-                }
-                // a number or bool into a register; the old value's destructor
-                // only runs when it owns memory
-                macro_rules! w {
-                    ($r:expr, $v:expr) => {{
-                        let v: Value = $v;
-                        let slot = unsafe { &mut *rp.add($r as usize) };
-                        if matches!(slot, Value::Null | Value::Int(_) | Value::Real(_) | Value::Bool(_)) {
-                            unsafe { std::ptr::write(slot, v) }
-                        } else {
-                            *slot = v;
-                        }
-                    }};
-                }
-                macro_rules! leave {
-                    () => {{
-                        ip -= 1;
-                        break;
-                    }};
-                }
-                loop {
-                    let op = code[ip];
-                    ip += 1;
-                    match op {
-                        Op::LoadInt(d, n) => w!(d, Value::Int(n)),
-                        Op::LoadReal(d, x) => w!(d, Value::Real(x)),
-                        Op::LoadBool(d, b) => w!(d, Value::Bool(b)),
-                        Op::Move(d, s) => {
-                            if d != s {
-                                let v = r!(s).clone();
-                                unsafe { *rp.add(d as usize) = v };
-                            }
-                        }
-                        Op::AddI(d, a, b) => match int(r!(a)).checked_add(int(r!(b))) {
-                            Some(n) => w!(d, Value::Int(n)),
-                            None => leave!(),
-                        },
-                        Op::SubI(d, a, b) => match int(r!(a)).checked_sub(int(r!(b))) {
-                            Some(n) => w!(d, Value::Int(n)),
-                            None => leave!(),
-                        },
-                        Op::MulI(d, a, b) => match int(r!(a)).checked_mul(int(r!(b))) {
-                            Some(n) => w!(d, Value::Int(n)),
-                            None => leave!(),
-                        },
-                        Op::DivI(d, a, b) => match int(r!(a)).checked_div(int(r!(b))) {
-                            Some(n) => w!(d, Value::Int(n)),
-                            None => leave!(),
-                        },
-                        Op::ModI(d, a, b) => match int(r!(a)).checked_rem(int(r!(b))) {
-                            Some(n) => w!(d, Value::Int(n)),
-                            None => leave!(),
-                        },
-                        Op::AddIImm(d, a, n) => match int(r!(a)).checked_add(n) {
-                            Some(v) => w!(d, Value::Int(v)),
-                            None => leave!(),
-                        },
-                        Op::SubIImm(d, a, n) => match int(r!(a)).checked_sub(n) {
-                            Some(v) => w!(d, Value::Int(v)),
-                            None => leave!(),
-                        },
-                        Op::MulIImm(d, a, n) => match int(r!(a)).checked_mul(n) {
-                            Some(v) => w!(d, Value::Int(v)),
-                            None => leave!(),
-                        },
-                        Op::DivIImm(d, a, n) => match int(r!(a)).checked_div(n) {
-                            Some(v) => w!(d, Value::Int(v)),
-                            None => leave!(),
-                        },
-                        Op::ModIImm(d, a, n) => match int(r!(a)).checked_rem(n) {
-                            Some(v) => w!(d, Value::Int(v)),
-                            None => leave!(),
-                        },
-                        Op::AddR(d, a, b) => w!(d, Value::Real(real(r!(a)) + real(r!(b)))),
-                        Op::SubR(d, a, b) => w!(d, Value::Real(real(r!(a)) - real(r!(b)))),
-                        Op::MulR(d, a, b) => w!(d, Value::Real(real(r!(a)) * real(r!(b)))),
-                        Op::DivR(d, a, b) => {
-                            let y = real(r!(b));
-                            if y == 0.0 {
-                                leave!();
-                            }
-                            w!(d, Value::Real(real(r!(a)) / y))
-                        }
-                        Op::AddRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) + x)),
-                        Op::SubRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) - x)),
-                        Op::MulRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) * x)),
-                        Op::DivRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) / x)),
-                        Op::NegI(d, s) => match int(r!(s)).checked_neg() {
-                            Some(n) => w!(d, Value::Int(n)),
-                            None => leave!(),
-                        },
-                        Op::NegR(d, s) => w!(d, Value::Real(-real(r!(s)))),
-                        Op::Not(d, s) => w!(d, Value::Bool(!boolean(r!(s)))),
-                        Op::ToReal(d, s) => w!(d, Value::Real(int(r!(s)) as f64)),
-                        Op::CmpI(c, d, a, b) => w!(d, Value::Bool(compare(c, &int(r!(a)), &int(r!(b))))),
-                        Op::CmpR(c, d, a, b) => w!(d, Value::Bool(compare(c, &real(r!(a)), &real(r!(b))))),
-                        Op::CmpB(c, d, a, b) => w!(d, Value::Bool(compare(c, &boolean(r!(a)), &boolean(r!(b))))),
-                        Op::CmpIImm(c, d, a, n) => w!(d, Value::Bool(compare(c, &int(r!(a)), &n))),
-                        Op::Jump(t) => ip = t as usize,
-                        Op::JumpIfFalse(c, t) => {
-                            if !boolean(r!(c)) {
-                                ip = t as usize;
-                            }
-                        }
-                        Op::JumpIfTrue(c, t) => {
-                            if boolean(r!(c)) {
-                                ip = t as usize;
-                            }
-                        }
-                        Op::JumpUnlessI(c, a, b, t) => {
-                            if !compare(c, &int(r!(a)), &int(r!(b))) {
-                                ip = t as usize;
-                            }
-                        }
-                        Op::JumpUnlessIImm(c, a, n, t) => {
-                            if !compare(c, &int(r!(a)), &n) {
-                                ip = t as usize;
-                            }
-                        }
-                        Op::JumpUnlessR(c, a, b, t) => {
-                            if !compare(c, &real(r!(a)), &real(r!(b))) {
-                                ip = t as usize;
-                            }
-                        }
-                        Op::JumpUnlessRImm(c, a, x, t) => {
-                            if !compare(c, &real(r!(a)), &x) {
-                                ip = t as usize;
-                            }
-                        }
-                        Op::ForInit { var, end, step, exit } => {
-                            let s = int(r!(step));
-                            if s == 0 {
-                                leave!();
-                            }
-                            let (v, e) = (int(r!(var)), int(r!(end)));
-                            if (s > 0 && v > e) || (s < 0 && v < e) {
-                                ip = exit as usize;
-                            }
-                        }
-                        Op::ForStep { var, end, step, body } => {
-                            let s = int(r!(step));
-                            // on overflow the counter is past any end value: the loop is over
-                            if let Some(v) = int(r!(var)).checked_add(s) {
-                                let e = int(r!(end));
-                                w!(var, Value::Int(v));
-                                if (s > 0 && v <= e) || (s < 0 && v >= e) {
-                                    ip = body as usize;
-                                }
-                            }
-                        }
-                        // an element of a compact array (int, float or bool), in
-                        // range and with a value; anything else goes the full way
-                        Op::GetElem(d, c, i) => {
-                            let v = match r!(c) {
-                                Value::Packed(p) => {
-                                    let i = int(r!(i));
-                                    let p = p.borrow();
-                                    if i >= 1 && (i as u64) <= p.len() as u64 {
-                                        p.get(i as usize - 1)
-                                    } else {
-                                        Value::Null
-                                    }
-                                }
-                                _ => Value::Null,
-                            };
-                            if let Value::Null = v {
-                                leave!();
-                            }
-                            w!(d, v)
-                        }
-                        Op::SetElem(c, i, s) => {
-                            let done = match r!(c) {
-                                Value::Packed(p) => {
-                                    let i = int(r!(i));
-                                    let mut p = p.borrow_mut();
-                                    if i >= 1 && (i as u64) <= p.len() as u64 {
-                                        p.set(i as usize - 1, r!(s));
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                _ => false,
-                            };
-                            if !done {
-                                leave!();
-                            }
-                        }
-                        Op::SetElemB(c, i, b) => {
-                            let done = match r!(c) {
-                                Value::Packed(p) => {
-                                    let i = int(r!(i));
-                                    match &mut *p.borrow_mut() {
-                                        Packed::Bools(v, _) if i >= 1 && (i as u64) <= v.len() as u64 => {
-                                            v[i as usize - 1] = b as u8;
-                                            true
-                                        }
-                                        _ => false,
-                                    }
-                                }
-                                _ => false,
-                            };
-                            if !done {
-                                leave!();
-                            }
-                        }
-                        Op::JumpUnlessElem(c, i, t) => {
-                            let e = match r!(c) {
-                                Value::Packed(p) => {
-                                    let i = int(r!(i));
-                                    match &*p.borrow() {
-                                        Packed::Bools(v, _) if i >= 1 && (i as u64) <= v.len() as u64 => v[i as usize - 1],
-                                        _ => UNSET_BOOL,
-                                    }
-                                }
-                                _ => UNSET_BOOL,
-                            };
-                            match e {
-                                0 => ip = t as usize,
-                                1 => {}
-                                _ => leave!(),
-                            }
-                        }
-                        // a call to a compiled function: its frame on top
-                        Op::Call { func: f, first, argc, dst } => {
-                            if self.frames.len() >= MAX_CALL_DEPTH {
-                                leave!();
-                            }
-                            let callee = &m.functions[f as usize];
-                            let new_base = self.regs.len();
-                            push_frame(&mut self.regs, base + first as usize, argc as usize, callee.n_regs as usize);
-                            self.frames.push(Frame { func, ip, base, dst });
-                            func = f as usize;
-                            code = &callee.code;
-                            ip = 0;
-                            base = new_base;
-                            // SAFETY: as above, for the callee's frame (the vector may have moved)
-                            rp = unsafe { self.regs.as_mut_ptr().add(base) };
-                        }
-                        Op::Ret(s) => {
-                            if self.frames.is_empty() {
-                                leave!();
-                            }
-                            // SAFETY: s is a register of this frame (checked as above)
-                            let v = std::mem::replace(unsafe { &mut *rp.add(s as usize) }, Value::Null);
-                            let fr = self.frames.pop().expect("a caller");
-                            release(&mut self.regs, base);
-                            func = fr.func;
-                            code = &m.functions[func].code;
-                            ip = fr.ip;
-                            base = fr.base;
-                            let slot = &mut self.regs[base + fr.dst as usize];
-                            if is_scalar(slot) {
-                                // SAFETY: a scalar owns no heap memory: nothing leaks
-                                unsafe { std::ptr::write(slot, v) }
-                            } else {
-                                *slot = v;
-                            }
-                            self.drop_handlers_above();
-                            // SAFETY: the caller's frame, as above
-                            rp = unsafe { self.regs.as_mut_ptr().add(base) };
-                        }
-                        _ => leave!(),
-                    }
-                }
+                (func, code, ip, base) = self.fast_path(m, (func, code, ip, base));
             }
             let op = code[ip];
             ip += 1;
@@ -1766,6 +1902,9 @@ impl<'m> Vm<'m> {
                         back_edge!(t as usize, at);
                     }
                 }
+                Op::MulAddR(d, a, b, c) => put!(d, Value::Real(real(&reg!(a)) * real(&reg!(b)) + real(&reg!(c)))),
+                Op::MulSubR(d, a, b, c) => put!(d, Value::Real(real(&reg!(a)) * real(&reg!(b)) - real(&reg!(c)))),
+                Op::SubMulR(d, a, b, c) => put!(d, Value::Real(real(&reg!(c)) - real(&reg!(a)) * real(&reg!(b)))),
                 Op::AddRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) + x)),
                 Op::SubRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) - x)),
                 Op::MulRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) * x)),
@@ -2161,22 +2300,34 @@ impl<'m> Vm<'m> {
                         base = new_base;
                     }
                 }
-                Op::Ret(s) => {
-                    let v = std::mem::replace(&mut reg!(s), Value::Null);
-                    match self.frames.pop() {
-                        Some(fr) => {
-                            release(&mut self.regs, base);
-                            func = fr.func;
-                            code = &m.functions[func].code;
-                            ip = fr.ip;
-                            base = fr.base;
-                            set!(fr.dst, v);
-                            self.drop_handlers_above();
-                            jit_try = true;
-                        }
-                        None => finish_task!(),
+                Op::Ret(s) => ret_value!(std::mem::replace(&mut reg!(s), Value::Null)),
+                Op::CallAddImm { func: f, arg, a, k, dst } => {
+                    let Some(n) = int(&reg!(a)).checked_add(k as i64) else { fail!(OVERFLOW) };
+                    put!(arg, Value::Int(n));
+                    if self.frames.len() >= MAX_CALL_DEPTH {
+                        fail!("too many nested calls (maybe a recursion that never ends)");
+                    }
+                    let callee = &m.functions[f as usize];
+                    let new_base = self.regs.len();
+                    push_frame(&mut self.regs, base + arg as usize, 1, callee.n_regs as usize);
+                    self.frames.push(Frame { func, ip, base, dst });
+                    func = f as usize;
+                    code = &callee.code;
+                    ip = 0;
+                    base = new_base;
+                }
+                Op::RetIfIImm(c, a, n, s) => {
+                    if compare(c, &int(&reg!(a)), &n) {
+                        ret_value!(std::mem::replace(&mut reg!(s), Value::Null))
                     }
                 }
+                Op::RetAddI(d, a, b) => match int(&reg!(a)).checked_add(int(&reg!(b))) {
+                    Some(n) => {
+                        put!(d, Value::Int(n));
+                        ret_value!(Value::Int(n))
+                    }
+                    None => fail!(OVERFLOW),
+                },
                 Op::RetNone => match self.frames.pop() {
                     Some(fr) => {
                         release(&mut self.regs, base);
@@ -2692,3 +2843,4 @@ mod tests {
         }
     }
 }
+

@@ -64,6 +64,19 @@ pub enum Op {
     SubRImm(Reg, Reg, f64),
     MulRImm(Reg, Reg, f64),
     DivRImm(Reg, Reg, f64),
+    // `arg = a + k`, then a call with that one argument: `f(n - 1)` in one
+    // instruction (arg is still written, as the add would; arg != a)
+    CallAddImm { func: u16, arg: Reg, a: Reg, k: i32, dst: Reg },
+    // compare a register with a constant, and return a register if it holds:
+    // `if(n < 2) return n` in one instruction
+    RetIfIImm(Cmp, Reg, i64, Reg),
+    // dst, a, b: return a + b (dst gets the sum on the way, as AddI would)
+    RetAddI(Reg, Reg, Reg),
+    // dst, a, b, c: a product and a sum in one, rounded as the two ops would be:
+    // a*b + c, a*b - c, c - a*b (reals; they cannot fail)
+    MulAddR(Reg, Reg, Reg, Reg),
+    MulSubR(Reg, Reg, Reg, Reg),
+    SubMulR(Reg, Reg, Reg, Reg),
     // array, index, constant: store a constant bool in an element
     SetElemB(Reg, Reg, bool),
     // array, index, target: jump unless the (bool) element is true
@@ -197,6 +210,12 @@ impl Op {
             Op::MulRImm(..) => "MulRImm",
             Op::DivRImm(..) => "DivRImm",
             Op::SetElemB(..) => "SetElemB",
+            Op::MulAddR(..) => "MulAddR",
+            Op::RetIfIImm(..) => "RetIfIImm",
+            Op::CallAddImm { .. } => "CallAddImm",
+            Op::RetAddI(..) => "RetAddI",
+            Op::MulSubR(..) => "MulSubR",
+            Op::SubMulR(..) => "SubMulR",
             Op::JumpUnlessElem(..) => "JumpUnlessElem",
             Op::AddIImm(..) => "AddIImm",
             Op::SubIImm(..) => "SubIImm",
@@ -279,4 +298,12 @@ pub struct Module {
     pub class_parents: Vec<i32>,
     /// the program imports `jit`: hot code is compiled to machine code
     pub jit: bool,
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn an_instruction_is_16_bytes() {
+        assert_eq!(std::mem::size_of::<super::Op>(), 16);
+    }
 }

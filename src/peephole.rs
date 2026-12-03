@@ -15,6 +15,7 @@
 //! original, whose shapes it recognises.
 
 use crate::bytecode::{Cmp, Function, Module, Op, Reg};
+use crate::errors::Pos;
 
 /// The module with every function rewritten.
 pub fn module(m: &Module) -> Module {
@@ -153,6 +154,25 @@ fn reads_writes(op: &Op, r: &mut Vec<Reg>, w: &mut Vec<Reg>) -> bool {
         }
         Op::SetElem(c, i, s) => r.extend([c, i, s]),
         Op::SetElemB(c, i, _) | Op::JumpUnlessElem(c, i, _) => r.extend([c, i]),
+        Op::RetIfIImm(_, a, _, s) => r.extend([a, s]),
+        Op::CallAddImm { arg, a, dst, .. } => {
+            r.push(a);
+            w.extend([arg, dst])
+        }
+        Op::RetAddI(d, a, b) => {
+            r.extend([a, b]);
+            w.push(d)
+        }
+        // a call reads its arguments and writes its result: the callee has
+        // registers of its own and cannot see the caller's
+        Op::Call { first, argc, dst, .. } => {
+            r.extend(first..first + argc);
+            w.push(dst)
+        }
+        Op::MulAddR(d, a, b, c) | Op::MulSubR(d, a, b, c) | Op::SubMulR(d, a, b, c) => {
+            r.extend([a, b, c]);
+            w.push(d)
+        }
         Op::ForInit { var, end, step, .. } => r.extend([var, end, step]),
         Op::ForStep { var, end, step, .. } => {
             r.extend([var, end, step]);
@@ -293,6 +313,14 @@ fn optimize(f: &mut Function) {
             (Op::GetElem(t, c, x), Some(Op::JumpIfFalse(t2, l))) if next_free && t == t2 && t != c && t != x && dead_after(t, i + 1) => {
                 fused = Some((Op::JumpUnlessElem(c, x, l), 2));
             }
+            // a product used once, by the sum or difference after it
+            (Op::MulR(t, a, b), Some(Op::AddR(d, x, y))) if next_free && (x == t) != (y == t) && t != a && t != b && (d == t || dead_after(t, i + 1)) => {
+                let c = if x == t { y } else { x };
+                fused = Some((Op::MulAddR(d, a, b, c), 2));
+            }
+            (Op::MulR(t, a, b), Some(Op::SubR(d, x, y))) if next_free && (x == t) != (y == t) && t != a && t != b && (d == t || dead_after(t, i + 1)) => {
+                fused = Some((if x == t { Op::MulSubR(d, a, b, y) } else { Op::SubMulR(d, a, b, x) }, 2));
+            }
             // a constant bool stored into an element
             (Op::LoadBool(t, b), Some(Op::SetElem(c, x, s))) if next_free && s == t && t != c && t != x && dead_after(t, i + 1) => {
                 fused = Some((Op::SetElemB(c, x, b), 2));
@@ -370,8 +398,68 @@ fn optimize(f: &mut Function) {
             }
         }
     }
-    f.code = new_code;
-    f.positions = new_pos;
+    let (code, positions) = fuse_returns(new_code, new_pos);
+    f.code = code;
+    f.positions = positions;
+}
+
+/// Returns fused with what comes before them: a test that returns
+/// (`if(n < 2) return n`) and a return of a sum (`return a + b`). Run last, on
+/// the rewritten code.
+fn fuse_returns(code: Vec<Op>, pos: Vec<Pos>) -> (Vec<Op>, Vec<Pos>) {
+    let mut is_target = vec![false; code.len() + 1];
+    for op in &code {
+        if let Some(t) = target(op) {
+            is_target[t as usize] = true;
+        }
+    }
+    let mut out = Vec::with_capacity(code.len());
+    let mut out_pos = Vec::with_capacity(code.len());
+    let mut map = vec![0u32; code.len() + 1];
+    let mut i = 0;
+    while i < code.len() {
+        map[i] = out.len() as u32;
+        let next_free = i + 1 < code.len() && !is_target[i + 1];
+        let fused = match (code[i], code.get(i + 1).copied()) {
+            // the jump skips just the return: return when the test holds
+            (Op::JumpUnlessIImm(c, a, n, t), Some(Op::Ret(s))) if next_free && t as usize == i + 2 => Some(Op::RetIfIImm(c, a, n, s)),
+            (Op::AddI(d, a, b), Some(Op::Ret(s))) if next_free && s == d => Some(Op::RetAddI(d, a, b)),
+            // an argument computed just before a one-argument call
+            (Op::AddIImm(t, a, k) | Op::SubIImm(t, a, k), Some(Op::Call { func, first, argc: 1, dst }))
+                if next_free && first == t && t != a && func <= u16::MAX as u32 =>
+            {
+                let k = if matches!(code[i], Op::SubIImm(..)) { k.checked_neg() } else { Some(k) };
+                match k.and_then(|k| i32::try_from(k).ok()) {
+                    Some(k) => Some(Op::CallAddImm { func: func as u16, arg: t, a, k, dst }),
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        match fused {
+            Some(op) => {
+                // a return of a sum fails on the sum (an overflow); a call with its
+                // argument, on the call (too deep, the usual failure: an overflow
+                // in the argument is then shown at the call, on the same line)
+                out.push(op);
+                out_pos.push(if matches!(op, Op::CallAddImm { .. }) { pos[i + 1] } else { pos[i] });
+                map[i + 1] = map[i];
+                i += 2;
+            }
+            None => {
+                out.push(code[i]);
+                out_pos.push(pos[i]);
+                i += 1;
+            }
+        }
+    }
+    map[code.len()] = out.len() as u32;
+    for op in &mut out {
+        if let Some(t) = target(op) {
+            set_target(op, map[t as usize]);
+        }
+    }
+    (out, out_pos)
 }
 
 #[cfg(test)]
