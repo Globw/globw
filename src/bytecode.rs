@@ -56,6 +56,18 @@ pub enum Op {
     JumpUnlessI(Cmp, Reg, Reg, u32),
     /// jumps to the target when `a <cmp> imm` is false
     JumpUnlessIImm(Cmp, Reg, i64, u32),
+    // made only by the interpreter's rewrite (peephole.rs), never by the compiler:
+    // jump unless the reals compare true; a real op with a constant operand
+    JumpUnlessR(Cmp, Reg, Reg, u32),
+    JumpUnlessRImm(Cmp, Reg, f64, u32),
+    AddRImm(Reg, Reg, f64),
+    SubRImm(Reg, Reg, f64),
+    MulRImm(Reg, Reg, f64),
+    DivRImm(Reg, Reg, f64),
+    // array, index, constant: store a constant bool in an element
+    SetElemB(Reg, Reg, bool),
+    // array, index, target: jump unless the (bool) element is true
+    JumpUnlessElem(Reg, Reg, u32),
     /// dst = a <op> imm, for integer arithmetic with a constant operand
     AddIImm(Reg, Reg, i64),
     SubIImm(Reg, Reg, i64),
@@ -178,6 +190,14 @@ impl Op {
             Op::JumpIfTrue(..) => "JumpIfTrue",
             Op::JumpUnlessI(..) => "JumpUnlessI",
             Op::JumpUnlessIImm(..) => "JumpUnlessIImm",
+            Op::JumpUnlessR(..) => "JumpUnlessR",
+            Op::JumpUnlessRImm(..) => "JumpUnlessRImm",
+            Op::AddRImm(..) => "AddRImm",
+            Op::SubRImm(..) => "SubRImm",
+            Op::MulRImm(..) => "MulRImm",
+            Op::DivRImm(..) => "DivRImm",
+            Op::SetElemB(..) => "SetElemB",
+            Op::JumpUnlessElem(..) => "JumpUnlessElem",
             Op::AddIImm(..) => "AddIImm",
             Op::SubIImm(..) => "SubIImm",
             Op::MulIImm(..) => "MulIImm",

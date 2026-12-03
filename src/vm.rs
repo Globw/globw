@@ -873,6 +873,17 @@ unsafe extern "C" fn gw_call_body(
 }
 
 pub fn run(module: &Module, input: &mut dyn BufRead, output: &mut dyn Write) -> Result<(), Error> {
+    // on with `import jit` (or GLOBW_JIT=1); GLOBW_NO_JIT=1 keeps it off
+    let want_jit = cfg!(feature = "jit") && (module.jit || std::env::var_os("GLOBW_JIT").is_some()) && std::env::var_os("GLOBW_NO_JIT").is_none();
+    // without the JIT, the interpreter runs a rewrite of the code in fewer,
+    // larger instructions (the JIT compiles the original, whose shapes it knows)
+    let rewritten;
+    let module = if !want_jit && std::env::var_os("GLOBW_NO_PEEPHOLE").is_none() {
+        rewritten = crate::peephole::module(module);
+        &rewritten
+    } else {
+        module
+    };
     let mut vm = Vm {
         module,
         #[cfg(feature = "jit")]
@@ -900,9 +911,8 @@ pub fn run(module: &Module, input: &mut dyn BufRead, output: &mut dyn Write) -> 
         trace: None,
         debug: None,
     };
-    // on with `import jit` (or GLOBW_JIT=1); GLOBW_NO_JIT=1 keeps it off
     #[cfg(feature = "jit")]
-    if (module.jit || std::env::var_os("GLOBW_JIT").is_some()) && std::env::var_os("GLOBW_NO_JIT").is_none() {
+    if want_jit {
         vm.jit = crate::jit::Jit::new(module, gw_call_body as *const u8).map(Box::new);
     }
     let result = vm.execute::<false>(input, output);
@@ -1184,6 +1194,14 @@ impl<'m> Vm<'m> {
         let mut jit_error: Option<String> = None;
         let mut debug_last: (u16, u32, usize) = (u16::MAX, 0, 0); // last (file, line, depth) debugged
         self.regs.resize(m.functions[0].n_regs as usize, Value::Null);
+        // the fast path below: for normal runs without the JIT (it hands loops to
+        // compiled code at back edges, which only the full loop does)
+        #[allow(unused_mut)]
+        let mut hot = !WATCH && crate::peephole::registers_in_range(m);
+        #[cfg(feature = "jit")]
+        if self.jit.is_some() {
+            hot = false;
+        }
         // task 0 is the main program; its live state is in the locals above and in
         // self, so its slot stays empty until it is suspended
         self.tasks.push(TaskSlot::empty());
@@ -1286,6 +1304,287 @@ impl<'m> Vm<'m> {
         }
 
         loop {
+            // The fast path: simple instructions (numbers, comparisons, jumps,
+            // counted loops) run here, with the frame's registers behind one
+            // pointer kept in a CPU register. Any other instruction, and any of
+            // these that would fail, leaves it with `ip` on that instruction,
+            // which the full loop below then runs as usual (and reports).
+            if hot {
+                // SAFETY: the running frame owns registers base..base + n_regs, and
+                // `hot` is set only when every register these instructions name is
+                // below its function's n_regs (`peephole::registers_in_range`); the
+                // vector does not grow or move while this loop runs
+                let mut rp: *mut Value = unsafe { self.regs.as_mut_ptr().add(base) };
+                macro_rules! r {
+                    ($r:expr) => {
+                        unsafe { &*rp.add($r as usize) }
+                    };
+                }
+                // a number or bool into a register; the old value's destructor
+                // only runs when it owns memory
+                macro_rules! w {
+                    ($r:expr, $v:expr) => {{
+                        let v: Value = $v;
+                        let slot = unsafe { &mut *rp.add($r as usize) };
+                        if matches!(slot, Value::Null | Value::Int(_) | Value::Real(_) | Value::Bool(_)) {
+                            unsafe { std::ptr::write(slot, v) }
+                        } else {
+                            *slot = v;
+                        }
+                    }};
+                }
+                macro_rules! leave {
+                    () => {{
+                        ip -= 1;
+                        break;
+                    }};
+                }
+                loop {
+                    let op = code[ip];
+                    ip += 1;
+                    match op {
+                        Op::LoadInt(d, n) => w!(d, Value::Int(n)),
+                        Op::LoadReal(d, x) => w!(d, Value::Real(x)),
+                        Op::LoadBool(d, b) => w!(d, Value::Bool(b)),
+                        Op::Move(d, s) => {
+                            if d != s {
+                                let v = r!(s).clone();
+                                unsafe { *rp.add(d as usize) = v };
+                            }
+                        }
+                        Op::AddI(d, a, b) => match int(r!(a)).checked_add(int(r!(b))) {
+                            Some(n) => w!(d, Value::Int(n)),
+                            None => leave!(),
+                        },
+                        Op::SubI(d, a, b) => match int(r!(a)).checked_sub(int(r!(b))) {
+                            Some(n) => w!(d, Value::Int(n)),
+                            None => leave!(),
+                        },
+                        Op::MulI(d, a, b) => match int(r!(a)).checked_mul(int(r!(b))) {
+                            Some(n) => w!(d, Value::Int(n)),
+                            None => leave!(),
+                        },
+                        Op::DivI(d, a, b) => match int(r!(a)).checked_div(int(r!(b))) {
+                            Some(n) => w!(d, Value::Int(n)),
+                            None => leave!(),
+                        },
+                        Op::ModI(d, a, b) => match int(r!(a)).checked_rem(int(r!(b))) {
+                            Some(n) => w!(d, Value::Int(n)),
+                            None => leave!(),
+                        },
+                        Op::AddIImm(d, a, n) => match int(r!(a)).checked_add(n) {
+                            Some(v) => w!(d, Value::Int(v)),
+                            None => leave!(),
+                        },
+                        Op::SubIImm(d, a, n) => match int(r!(a)).checked_sub(n) {
+                            Some(v) => w!(d, Value::Int(v)),
+                            None => leave!(),
+                        },
+                        Op::MulIImm(d, a, n) => match int(r!(a)).checked_mul(n) {
+                            Some(v) => w!(d, Value::Int(v)),
+                            None => leave!(),
+                        },
+                        Op::DivIImm(d, a, n) => match int(r!(a)).checked_div(n) {
+                            Some(v) => w!(d, Value::Int(v)),
+                            None => leave!(),
+                        },
+                        Op::ModIImm(d, a, n) => match int(r!(a)).checked_rem(n) {
+                            Some(v) => w!(d, Value::Int(v)),
+                            None => leave!(),
+                        },
+                        Op::AddR(d, a, b) => w!(d, Value::Real(real(r!(a)) + real(r!(b)))),
+                        Op::SubR(d, a, b) => w!(d, Value::Real(real(r!(a)) - real(r!(b)))),
+                        Op::MulR(d, a, b) => w!(d, Value::Real(real(r!(a)) * real(r!(b)))),
+                        Op::DivR(d, a, b) => {
+                            let y = real(r!(b));
+                            if y == 0.0 {
+                                leave!();
+                            }
+                            w!(d, Value::Real(real(r!(a)) / y))
+                        }
+                        Op::AddRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) + x)),
+                        Op::SubRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) - x)),
+                        Op::MulRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) * x)),
+                        Op::DivRImm(d, a, x) => w!(d, Value::Real(real(r!(a)) / x)),
+                        Op::NegI(d, s) => match int(r!(s)).checked_neg() {
+                            Some(n) => w!(d, Value::Int(n)),
+                            None => leave!(),
+                        },
+                        Op::NegR(d, s) => w!(d, Value::Real(-real(r!(s)))),
+                        Op::Not(d, s) => w!(d, Value::Bool(!boolean(r!(s)))),
+                        Op::ToReal(d, s) => w!(d, Value::Real(int(r!(s)) as f64)),
+                        Op::CmpI(c, d, a, b) => w!(d, Value::Bool(compare(c, &int(r!(a)), &int(r!(b))))),
+                        Op::CmpR(c, d, a, b) => w!(d, Value::Bool(compare(c, &real(r!(a)), &real(r!(b))))),
+                        Op::CmpB(c, d, a, b) => w!(d, Value::Bool(compare(c, &boolean(r!(a)), &boolean(r!(b))))),
+                        Op::CmpIImm(c, d, a, n) => w!(d, Value::Bool(compare(c, &int(r!(a)), &n))),
+                        Op::Jump(t) => ip = t as usize,
+                        Op::JumpIfFalse(c, t) => {
+                            if !boolean(r!(c)) {
+                                ip = t as usize;
+                            }
+                        }
+                        Op::JumpIfTrue(c, t) => {
+                            if boolean(r!(c)) {
+                                ip = t as usize;
+                            }
+                        }
+                        Op::JumpUnlessI(c, a, b, t) => {
+                            if !compare(c, &int(r!(a)), &int(r!(b))) {
+                                ip = t as usize;
+                            }
+                        }
+                        Op::JumpUnlessIImm(c, a, n, t) => {
+                            if !compare(c, &int(r!(a)), &n) {
+                                ip = t as usize;
+                            }
+                        }
+                        Op::JumpUnlessR(c, a, b, t) => {
+                            if !compare(c, &real(r!(a)), &real(r!(b))) {
+                                ip = t as usize;
+                            }
+                        }
+                        Op::JumpUnlessRImm(c, a, x, t) => {
+                            if !compare(c, &real(r!(a)), &x) {
+                                ip = t as usize;
+                            }
+                        }
+                        Op::ForInit { var, end, step, exit } => {
+                            let s = int(r!(step));
+                            if s == 0 {
+                                leave!();
+                            }
+                            let (v, e) = (int(r!(var)), int(r!(end)));
+                            if (s > 0 && v > e) || (s < 0 && v < e) {
+                                ip = exit as usize;
+                            }
+                        }
+                        Op::ForStep { var, end, step, body } => {
+                            let s = int(r!(step));
+                            // on overflow the counter is past any end value: the loop is over
+                            if let Some(v) = int(r!(var)).checked_add(s) {
+                                let e = int(r!(end));
+                                w!(var, Value::Int(v));
+                                if (s > 0 && v <= e) || (s < 0 && v >= e) {
+                                    ip = body as usize;
+                                }
+                            }
+                        }
+                        // an element of a compact array (int, float or bool), in
+                        // range and with a value; anything else goes the full way
+                        Op::GetElem(d, c, i) => {
+                            let v = match r!(c) {
+                                Value::Packed(p) => {
+                                    let i = int(r!(i));
+                                    let p = p.borrow();
+                                    if i >= 1 && (i as u64) <= p.len() as u64 {
+                                        p.get(i as usize - 1)
+                                    } else {
+                                        Value::Null
+                                    }
+                                }
+                                _ => Value::Null,
+                            };
+                            if let Value::Null = v {
+                                leave!();
+                            }
+                            w!(d, v)
+                        }
+                        Op::SetElem(c, i, s) => {
+                            let done = match r!(c) {
+                                Value::Packed(p) => {
+                                    let i = int(r!(i));
+                                    let mut p = p.borrow_mut();
+                                    if i >= 1 && (i as u64) <= p.len() as u64 {
+                                        p.set(i as usize - 1, r!(s));
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                _ => false,
+                            };
+                            if !done {
+                                leave!();
+                            }
+                        }
+                        Op::SetElemB(c, i, b) => {
+                            let done = match r!(c) {
+                                Value::Packed(p) => {
+                                    let i = int(r!(i));
+                                    match &mut *p.borrow_mut() {
+                                        Packed::Bools(v, _) if i >= 1 && (i as u64) <= v.len() as u64 => {
+                                            v[i as usize - 1] = b as u8;
+                                            true
+                                        }
+                                        _ => false,
+                                    }
+                                }
+                                _ => false,
+                            };
+                            if !done {
+                                leave!();
+                            }
+                        }
+                        Op::JumpUnlessElem(c, i, t) => {
+                            let e = match r!(c) {
+                                Value::Packed(p) => {
+                                    let i = int(r!(i));
+                                    match &*p.borrow() {
+                                        Packed::Bools(v, _) if i >= 1 && (i as u64) <= v.len() as u64 => v[i as usize - 1],
+                                        _ => UNSET_BOOL,
+                                    }
+                                }
+                                _ => UNSET_BOOL,
+                            };
+                            match e {
+                                0 => ip = t as usize,
+                                1 => {}
+                                _ => leave!(),
+                            }
+                        }
+                        // a call to a compiled function: its frame on top
+                        Op::Call { func: f, first, argc, dst } => {
+                            if self.frames.len() >= MAX_CALL_DEPTH {
+                                leave!();
+                            }
+                            let callee = &m.functions[f as usize];
+                            let new_base = self.regs.len();
+                            push_frame(&mut self.regs, base + first as usize, argc as usize, callee.n_regs as usize);
+                            self.frames.push(Frame { func, ip, base, dst });
+                            func = f as usize;
+                            code = &callee.code;
+                            ip = 0;
+                            base = new_base;
+                            // SAFETY: as above, for the callee's frame (the vector may have moved)
+                            rp = unsafe { self.regs.as_mut_ptr().add(base) };
+                        }
+                        Op::Ret(s) => {
+                            if self.frames.is_empty() {
+                                leave!();
+                            }
+                            // SAFETY: s is a register of this frame (checked as above)
+                            let v = std::mem::replace(unsafe { &mut *rp.add(s as usize) }, Value::Null);
+                            let fr = self.frames.pop().expect("a caller");
+                            release(&mut self.regs, base);
+                            func = fr.func;
+                            code = &m.functions[func].code;
+                            ip = fr.ip;
+                            base = fr.base;
+                            let slot = &mut self.regs[base + fr.dst as usize];
+                            if is_scalar(slot) {
+                                // SAFETY: a scalar owns no heap memory: nothing leaks
+                                unsafe { std::ptr::write(slot, v) }
+                            } else {
+                                *slot = v;
+                            }
+                            self.drop_handlers_above();
+                            // SAFETY: the caller's frame, as above
+                            rp = unsafe { self.regs.as_mut_ptr().add(base) };
+                        }
+                        _ => leave!(),
+                    }
+                }
+            }
             let op = code[ip];
             ip += 1;
             // profiling, tracing and debugging: compiled only into the watched
@@ -1453,6 +1752,24 @@ impl<'m> Vm<'m> {
                         back_edge!(t as usize, at);
                     }
                 }
+                Op::JumpUnlessR(c, a, b, t) => {
+                    if !compare(c, &real(&reg!(a)), &real(&reg!(b))) {
+                        let at = ip - 1;
+                        ip = t as usize;
+                        back_edge!(t as usize, at);
+                    }
+                }
+                Op::JumpUnlessRImm(c, a, x, t) => {
+                    if !compare(c, &real(&reg!(a)), &x) {
+                        let at = ip - 1;
+                        ip = t as usize;
+                        back_edge!(t as usize, at);
+                    }
+                }
+                Op::AddRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) + x)),
+                Op::SubRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) - x)),
+                Op::MulRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) * x)),
+                Op::DivRImm(d, a, x) => put!(d, Value::Real(real(&reg!(a)) / x)),
                 Op::CmpIImm(c, d, a, n) => put!(d, Value::Bool(compare(c, &int(&reg!(a)), &n))),
                 Op::AddIImm(d, a, n) => match int(&reg!(a)).checked_add(n) {
                     Some(v) => put!(d, Value::Int(v)),
@@ -1599,6 +1916,47 @@ impl<'m> Vm<'m> {
                         fail!("this element has no value yet");
                     }
                     reg!(d) = v;
+                }
+                Op::SetElemB(c, i, b) => {
+                    let i = int(&reg!(i));
+                    let v = Value::Bool(b);
+                    if let Value::Packed(p) = &reg!(c) {
+                        let mut p = p.borrow_mut();
+                        match position(i, p.len()) {
+                            Ok(k) => p.set(k, &v),
+                            Err(msg) => fail!(msg),
+                        }
+                    } else {
+                        let mut q = seq(&reg!(c)).borrow_mut();
+                        match position(i, q.len()) {
+                            Ok(k) => q[k] = v,
+                            Err(msg) => fail!(msg),
+                        }
+                    }
+                }
+                Op::JumpUnlessElem(c, i, t) => {
+                    let i = int(&reg!(i));
+                    let v = if let Value::Packed(p) = &reg!(c) {
+                        let p = p.borrow();
+                        match position(i, p.len()) {
+                            Ok(k) => p.get(k),
+                            Err(msg) => fail!(msg),
+                        }
+                    } else {
+                        let s = seq(&reg!(c)).borrow();
+                        match position(i, s.len()) {
+                            Ok(k) => s[k].clone(),
+                            Err(msg) => fail!(msg),
+                        }
+                    };
+                    if let Value::Null = v {
+                        fail!("this element has no value yet");
+                    }
+                    if !boolean(&v) {
+                        let at = ip - 1;
+                        ip = t as usize;
+                        back_edge!(t as usize, at);
+                    }
                 }
                 Op::SetElem(c, i, s) => {
                     let i = int(&reg!(i));
