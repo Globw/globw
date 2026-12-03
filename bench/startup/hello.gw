@@ -1,0 +1,2 @@
+' prints 1: the start-up time of a process, nothing else
+output(1)

@@ -1,0 +1,26 @@
+' Hash maps: 1,000,000 updates on 200,003 int keys, then 500,000 on 5,000 string keys.
+variables:
+    d as dict of int to int
+    words as dict of string to int
+    w as string
+    i, k, s as int
+for(i from 1 to 1000000)
+    k = (i * 7919) mod 200003
+    if(has_key(d, k))
+        d[k] = d[k] + i
+    else
+        d[k] = i
+    end if
+end loop
+for(i from 1 to 500000)
+    w = "w" + to_text((i * 31) mod 5000)
+    words[w] = get(words, w, 0) + i mod 10
+end loop
+s = 0
+for(k from 0 to 200002)
+    s = s + get(d, k, 0) mod 1000
+end loop
+for(i from 0 to 4999)
+    s = s + words["w" + to_text(i)] * (i mod 7)
+end loop
+output(s * 1000000 + length(d) + length(words))

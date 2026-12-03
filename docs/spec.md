@@ -1590,5 +1590,5 @@ gw --symbols program.gw  print the file's definitions as JSON (editor outline / 
 
 - **Unit tests** for every module.
 - **Examples**: the `examples/` folder holds pairs of `name.gw` + `name.expected` (expected output) and, where needed, `name.input`. One test runs them all and compares the output. Examples that *must* fail are included too, with their expected error text.
-- **Benchmarks**: recursive Fibonacci (fib 30), sieve of Eratosthenes (up to 10 million) and a sum loop (100 million iterations), compared with the same programs in Python.
-  **Target**: at least 5 times faster than CPython on all three.
+- **Benchmarks** (`bench/`, described in `bench/README.md`): twelve tests (recursive Fibonacci, a counting loop, Mandelbrot, a sieve, four array kernels, strings, hash maps, sorting and object allocation) written in Globw, Python, C++, Go and Java. `bench/full.py` runs them 15 times each, interleaved in random order, on every core or pinned to one (`--single`), and reports the median and interquartile range, the start-up of each language apart, the peak memory and the lines of code; every output is checked against a value worked out independently (`bench/expected.py`), and every run is kept in `bench/results/*.csv`.
+  **Targets**: the interpreter ahead of Java's bytecode interpreter (`java -Xint`) on plain code; with `import jit`, level with C++ and Go on numeric loops.

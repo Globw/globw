@@ -55,12 +55,14 @@ gw hello.gw
   GUI, 2D games and physics, audio/DSP, dataframes, autodiff, symbolic math,
   HTTP + a web server, an SQLite database, concurrency, a hosted/local AI
   client, and 1000+ unit conversions.
-- **Fast, and faster when you ask** — a register bytecode VM, and `import jit`
-  for the programs that need speed: hot code becomes machine code, plain loops
-  run on every core by themselves, with the same results and errors. On par with
-  Go, and 8-785× CPython on all but one test (the sieve: 1.4×). Speed, memory and
-  lines of code against Python, C++, Go and Java, the machine and how to reproduce it:
-  [`bench/README.md`](bench/README.md).
+- **Fast, and faster when you ask** — a register bytecode VM that is ahead of
+  Java's bytecode interpreter (`-Xint`) on 6 of 8 plain-code tests, and `import jit`
+  for the programs that need speed: hot code becomes machine code, level with C++
+  and Go on numeric loops, and plain loops run on every core by themselves, with
+  the same results and errors. Strings, hash maps and objects are still 2-14×
+  behind C++, Go and Java. Twelve tests in five languages, on one core and on
+  every core, with start-up apart, memory, lines of code, raw data and how to
+  reproduce them: [`bench/README.md`](bench/README.md).
 - **Tests built in** — `gw test` runs every `test_...` procedure of your
   `*_test.gw` files, each on its own, with `expect` and `expect_equal`.
 - **Machine learning without installs** — `nungw` has what a neural network

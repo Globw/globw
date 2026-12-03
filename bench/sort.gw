@@ -1,0 +1,16 @@
+' Sorting: 2,000,000 pseudo-random integers (a linear congruential generator), sorted
+' with the standard library's sort, then an order-dependent checksum.
+variables:
+    a as list of int
+    i, x, c as int
+x = 42
+for(i from 1 to 2000000)
+    x = (x * 1103515245 + 12345) mod 2147483648
+    append(a, x)
+end loop
+sort(a)
+c = 0
+for(i from 1 to 2000000)
+    c = (c + i * (a[i] mod 1000003)) mod 1000000007
+end loop
+output(c)

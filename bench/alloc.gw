@@ -1,0 +1,25 @@
+' Objects: 10 rounds of 300,000 small objects kept in a list, read back, then dropped.
+variables:
+    pts as list of Point
+    r, i, s as int
+
+class Point
+    variables:
+        x, y as int
+    procedure new(x as int, y as int)
+        self.x = x
+        self.y = y
+    end procedure
+end class
+
+s = 0
+for(r from 1 to 10)
+    pts = []
+    for(i from 1 to 300000)
+        append(pts, new Point(i, r))
+    end loop
+    for(i from 1 to length(pts))
+        s = s + (pts[i].x * pts[i].y) mod 7
+    end loop
+end loop
+output(s)

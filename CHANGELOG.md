@@ -2,10 +2,24 @@
 
 ## 0.1.8 — unreleased
 
+- **Faster interpreter**: without the JIT, the bytecode is rewritten before it
+  runs (comparisons fused with their jumps, constants folded into operations,
+  `if(n < 2) return n`, `return a + b` and `f(n - 1)` as single instructions,
+  multiply-adds, integer loops tested at the bottom), and simple instructions,
+  calls and returns run in a fast loop. fib(35) 0.57 → 0.33 s, the 200 M sum loop
+  1.23 → 0.85 s, Mandelbrot 0.94 → 0.49 s, the sieve 0.54 → 0.24 s: ahead of Java's
+  bytecode interpreter (`-Xint`) on 6 of 8 plain-code tests. `GLOBW_NO_PEEPHOLE=1`
+  runs the original bytecode.
 - **Benchmarks**: `bench/full.py` measures every test in Globw, Python, C++, Go
-  and Java for speed (median of 5 after a warm-up, with the spread), peak memory
-  and lines of code (in each language's standard layout); `bench/README.md`
-  re-measured with it.
+  and Java: 15 runs each, interleaved in random order, median and interquartile
+  range; on every core, or with `--single` every process pinned to one CPU and
+  every runtime to one thread; the start-up of each language timed apart; peak
+  memory and lines of code. Every output is checked against a value worked out
+  independently (`bench/expected.py`); every run is kept in `bench/results/*.csv`
+  and `bench/report.py` rebuilds the tables from them. Four new tests: strings,
+  hash maps, sorting and object allocation. `bench/progress.py` shows a live
+  progress bar of a run. `bench/README.md` re-measured with all of it, with what
+  Globw loses as well as what it wins.
 - `gw --version` and `gwget --version` print the version: the release tag for
   a release build, the next version with `-dev` for a local one.
 - **Tests**: `gw test` runs every procedure named `test_...` in the `*_test.gw`

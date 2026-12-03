@@ -1,0 +1,22 @@
+' Strings: build 300,000 short strings, join them, upper-case, split, measure; 10 rounds.
+variables:
+    parts, pieces as list of string
+    joined as string
+    r, i, total, hits as int
+total = 0
+hits = 0
+for(r from 1 to 10)
+    parts = []
+    for(i from 1 to 300000)
+        append(parts, "k" + to_text((i * r) mod 1000))
+    end loop
+    joined = join(parts, ",")
+    pieces = split(uppercase(joined), ",")
+    for(i from 1 to length(pieces))
+        total = total + length(pieces[i])
+        if(pieces[i] == "K7")
+            hits = hits + 1
+        end if
+    end loop
+end loop
+output(total * 1000000 + hits)
