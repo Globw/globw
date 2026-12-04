@@ -2,6 +2,10 @@
 
 ## 1.49.0
 
+- **Run** stops the program still running from the previous Run (a loop that
+  never ends) instead of queueing the new one behind it, where it started
+  again every time the old one was stopped.
+
 - Highlighting for the `pylib` module (Python's libraries, gw 0.1.8), and for
   `ui`, `ffi`, `model` and `jit`, which were missing. Completion and hover pick
   up the `pylib.*` functions from `gw --builtins`.

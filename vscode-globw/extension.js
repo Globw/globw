@@ -109,14 +109,15 @@ async function run() {
         return;
     }
     await doc.save();
-    let terminal = vscode.window.terminals.find((t) => t.name === 'Globw');
-    if (!terminal) {
-        const opts =
-            process.platform === 'win32'
-                ? { name: 'Globw', shellPath: 'powershell.exe', shellArgs: ['-NoLogo'] }
-                : { name: 'Globw' };
-        terminal = vscode.window.createTerminal(opts);
-    }
+    // A program still running there (a loop that never ends) would leave this run
+    // queued behind it, starting again every time it is stopped: close that terminal,
+    // and its program, and start a fresh one.
+    vscode.window.terminals.filter((t) => t.name === 'Globw').forEach((t) => t.dispose());
+    const opts =
+        process.platform === 'win32'
+            ? { name: 'Globw', shellPath: 'powershell.exe', shellArgs: ['-NoLogo'] }
+            : { name: 'Globw' };
+    const terminal = vscode.window.createTerminal(opts);
     terminal.show();
     const exe = globwPath();
     const cmd = process.platform === 'win32' ? `& "${exe}" "${doc.fileName}"` : `"${exe}" "${doc.fileName}"`;
