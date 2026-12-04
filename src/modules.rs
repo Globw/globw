@@ -42,6 +42,13 @@ struct Tables {
     from: Vec<HashMap<String, (usize, String)>>,
     /// the enums of the main program: `Color.red` is a value, not a module member
     enums: HashSet<String>,
+    /// name → Python module, for `import pylib.random` (`random.randint(1, 6)`)
+    py: Vec<HashMap<String, String>>,
+}
+
+/// `import pylib.random`: a Python module reached through pylib, not a file.
+fn python_module(module: &str) -> Option<&str> {
+    module.strip_prefix("pylib.").filter(|m| !m.is_empty())
 }
 
 impl Tables {
@@ -91,8 +98,8 @@ pub fn load(main: SourceFile, dir: &Path) -> (Vec<SourceFile>, Result<Program, V
             if by_name.contains_key(&imp.module) {
                 continue;
             }
-            if is_builtin_module(&imp.module) {
-                continue; // provided by the interpreter, no file to load
+            if is_builtin_module(&imp.module) || python_module(&imp.module).is_some() {
+                continue; // provided by the interpreter (or by Python), no file to load
             }
             if imp.module == modules[k].name {
                 return (files, Err(vec![Error::new(imp.pos, "a module cannot import itself")]));
@@ -175,6 +182,7 @@ fn merge(mut modules: Vec<Module>, by_name: &HashMap<String, usize>) -> Result<P
         aliases: vec![HashMap::new(); n],
         from: vec![HashMap::new(); n],
         enums: modules.first().map(|m| m.program.enums.iter().map(|e| e.name.clone()).collect()).unwrap_or_default(),
+        py: vec![HashMap::new(); n],
     };
     for (k, m) in modules.iter().enumerate().skip(1) {
         let decls = m.program.globals.iter().map(|d| (&d.name, d.pos));
@@ -189,6 +197,35 @@ fn merge(mut modules: Vec<Module>, by_name: &HashMap<String, usize>) -> Result<P
     }
     for (k, m) in modules.iter().enumerate() {
         for imp in &m.program.imports {
+            if let Some(py) = python_module(&imp.module) {
+                if imp.names.is_some() {
+                    errors.push(
+                        Error::new(imp.pos, format!("a Python module is imported whole: write import {}", imp.module))
+                            .with_hint(format!("then use its names with a dot, like {}.name", py.rsplit('.').next().unwrap_or(py))),
+                    );
+                    continue;
+                }
+                let alias = imp.alias.clone().unwrap_or_else(|| py.rsplit('.').next().unwrap_or(py).to_string());
+                if is_builtin_module(&alias) || by_name.contains_key(&alias) {
+                    errors.push(
+                        Error::new(imp.pos, format!("\"{}\" is already a Globw module", alias))
+                            .with_hint(format!("give Python's another name: import {} as py{}", imp.module, alias)),
+                    );
+                    continue;
+                }
+                if t.defines(k, &alias) {
+                    errors.push(Error::new(imp.pos, format!("\"{}\" is already the name of a function or variable of this file", alias)));
+                    continue;
+                }
+                if let Some(other) = t.py[k].insert(alias.clone(), py.to_string()) {
+                    if other != py {
+                        errors.push(Error::new(imp.pos, format!("\"{}\" is the name of two different Python modules", alias)));
+                    }
+                }
+                // the calls become pylib calls
+                t.aliases[k].insert("pylib".to_string(), BUILTIN_MODULE);
+                continue;
+            }
             if is_builtin_module(&imp.module) {
                 if imp.alias.is_some() || imp.names.is_some() {
                     errors.push(Error::new(
@@ -236,7 +273,7 @@ fn merge(mut modules: Vec<Module>, by_name: &HashMap<String, usize>) -> Result<P
         let p = &m.program;
         let locals = p.locals.iter().chain(p.subprograms.iter().flat_map(|s| s.params.iter().chain(&s.locals)));
         for d in locals {
-            if t.aliases[k].contains_key(&d.name) {
+            if t.aliases[k].contains_key(&d.name) || t.py[k].contains_key(&d.name) {
                 errors.push(Error::new(d.pos, format!("\"{}\" is the name of an imported module: choose another one", d.name)));
             } else if t.from[k].contains_key(&d.name) {
                 errors.push(Error::new(d.pos, format!("\"{}\" is imported from a module: choose another name", d.name)));
@@ -292,7 +329,7 @@ fn merge(mut modules: Vec<Module>, by_name: &HashMap<String, usize>) -> Result<P
         let mut body: Vec<Stmt> =
             p.imports
                 .iter()
-                .filter(|i| !i.lazy && !is_builtin_module(&i.module))
+                .filter(|i| !i.lazy && !is_builtin_module(&i.module) && python_module(&i.module).is_none())
                 .map(|i| t.load(by_name[&i.module], i.pos))
                 .collect();
         body.extend(scope.block(p.body));
@@ -460,7 +497,16 @@ impl Scope<'_> {
             }
             StmtKind::Break | StmtKind::Continue | StmtKind::Nop => {}
             StmtKind::Call(name, args) => {
-                *name = self.resolve(name, pos, true);
+                if let Some(call) = self.python(name, args, pos) {
+                    // a Python call on its own line: its result is let go
+                    *name = "pylib.__call".to_string();
+                    *args = match call.kind {
+                        ExprKind::Call(_, a) => a,
+                        _ => unreachable!(),
+                    };
+                } else {
+                    *name = self.resolve(name, pos, true);
+                }
                 args.iter_mut().for_each(|e| self.expr(e));
             }
             StmtKind::Return(value) => {
@@ -499,8 +545,38 @@ impl Scope<'_> {
         }
     }
 
+    /// `random.randint(1, 6)` (after `import pylib.random`) as a call through pylib:
+    /// `pylib.__call("random", "randint", 1, 6)`; `pymath.pi` as `pylib.__get(...)`.
+    /// The checker turns the result into the type the place needs.
+    fn python(&self, name: &str, args: &[Expr], pos: Pos) -> Option<Expr> {
+        let (prefix, rest) = name.split_once('.')?;
+        if self.locals.contains(prefix) {
+            return None;
+        }
+        let module = self.t.py[self.k].get(prefix)?;
+        let s = |v: &str| Expr { kind: ExprKind::Str(v.to_string()), pos };
+        let mut all = vec![s(module), s(rest)];
+        all.extend(args.iter().cloned());
+        Some(Expr { kind: ExprKind::Call("pylib.__call".to_string(), all), pos })
+    }
+
     fn expr(&mut self, e: &mut Expr) {
         let pos = e.pos;
+        if let ExprKind::Call(name, args) = &e.kind {
+            if let Some(call) = self.python(name, args, pos) {
+                *e = call;
+                if let ExprKind::Call(_, args) = &mut e.kind {
+                    args.iter_mut().for_each(|a| self.expr(a));
+                }
+                return;
+            }
+        }
+        if let ExprKind::Var(name) = &e.kind {
+            if let Some(Expr { kind: ExprKind::Call(_, args), .. }) = self.python(name, &[], pos) {
+                e.kind = ExprKind::Call("pylib.__get".to_string(), args);
+                return;
+            }
+        }
         match &mut e.kind {
             ExprKind::Var(name) => *name = self.resolve(name, pos, false),
             ExprKind::Index(name, idx) => {

@@ -908,6 +908,29 @@ impl<'p> Checker<'p> {
     }
 
     fn call_expr(&mut self, name: &str, args: &[Expr], pos: Pos) -> TExpr {
+        if name == "pylib.__call" || name == "pylib.__get" {
+            // a Python value (after import pylib.x) where no type says what it should become
+            args.iter().skip(2).for_each(|a| {
+                self.expr(a);
+            });
+            let call = match (&args[0].kind, &args[1].kind) {
+                (ExprKind::Str(m), ExprKind::Str(f)) => format!("{}.{}", m.rsplit('.').next().unwrap_or(m), f),
+                _ => "the Python call".to_string(),
+            };
+            self.report(
+                Error::new(pos, format!("{}: a Python value needs a Globw type here", call))
+                    .with_hint(format!(
+                        "put it in a variable first (n = {}(...) with n as int, float, string or bool), or convert it: pylib.to_int(...), pylib.to_float(...), pylib.to_text(...)",
+                        call
+                    )),
+            );
+            return unknown(pos);
+        }
+        if name.starts_with("pylib.") && !name.starts_with("pylib.__") && args.iter().any(is_python) {
+            // pylib.to_int(random.randint(1, 6)): inside pylib's own functions it stays a handle
+            let args: Vec<Expr> = args.iter().map(|a| if is_python(a) { python_handle(a.clone()) } else { a.clone() }).collect();
+            return self.call_expr(name, &args, pos);
+        }
         match name {
             "length" => {
                 if args.len() != 1 {
@@ -953,4 +976,45 @@ impl<'p> Checker<'p> {
             },
         }
     }
+}
+
+/// `random.randint(1, 6)` after `import pylib.random` (as the module stage wrote it).
+pub(crate) fn is_python(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call(n, _) if n == "pylib.__call" || n == "pylib.__get")
+}
+
+/// The Python call as the builtin that gives a handle.
+pub(crate) fn python_handle(e: Expr) -> Expr {
+    match e.kind {
+        ExprKind::Call(n, a) => {
+            let n = if n == "pylib.__get" { "pylib.__pget" } else { "pylib.__pcall" };
+            Expr { kind: ExprKind::Call(n.to_string(), a), pos: e.pos }
+        }
+        _ => e,
+    }
+}
+
+/// The pylib conversion that gives a value of this type, if Python values can become it.
+pub(crate) fn python_conversion(t: &Type) -> Option<&'static str> {
+    Some(match t {
+        Type::Base(BaseType::Int) => "pylib.to_int",
+        Type::Base(BaseType::Real) => "pylib.to_float",
+        Type::Base(BaseType::Str) => "pylib.to_text",
+        Type::Base(BaseType::Bool) => "pylib.to_bool",
+        Type::List(Some(BaseType::Int)) => "pylib.to_ints",
+        Type::List(Some(BaseType::Real)) => "pylib.to_floats",
+        Type::List(Some(BaseType::Str)) => "pylib.to_texts",
+        Type::Grid => "pylib.to_nungw",
+        _ => return None,
+    })
+}
+
+/// The Python call converted to `t`; None (left as it is, so it is reported) when `t`
+/// is not known yet or cannot hold a Python value.
+pub(crate) fn python_as(e: &Expr, t: &Type) -> Option<Expr> {
+    if !is_python(e) {
+        return None;
+    }
+    let conv = python_conversion(t)?;
+    Some(Expr { kind: ExprKind::Call(conv.to_string(), vec![python_handle(e.clone())]), pos: e.pos })
 }

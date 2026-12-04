@@ -357,7 +357,7 @@ end loop
 | Command | Kind | Effect |
 |---|---|---|
 | `rgb(r, g, b as int)` | function → `string` | the color `"#rrggbb"`; each value is clamped to 0…255 |
-| `random(min, max as int)` | function → `int` | a random integer from min to max included (run-time error if min > max) |
+| `random(min, max)` | function → `int` or `float` | with two `int`s, a random integer from min to max included; with a `float` among them (`random(0, 2.5)`), a random `float` from min (included) to max (excluded); with no values, `random()`, a `float` from 0 (included) to 1 (excluded). A run-time error if min > max. Each run starts from a new seed |
 | `time()` | function → `float` | seconds since the program started |
 | `sin(degrees as float)`, `cos(degrees as float)` | function → `float` | sine and cosine of an angle in degrees |
 | `sqrt(x as float)` | function → `float` | square root (run-time error if x < 0) |
@@ -502,7 +502,7 @@ Python-like functions, named in plain English in Globw's style. "Number" means `
 | `logarithm(x)`, `logarithm(x, base)` | `float` | natural logarithm, or in the given base |
 | `tan(a)`, `arcsin(x)`, `arccos(x)`, `arctan(x)`, `arctan2(y, x)` | `float` | tangent and inverse functions |
 | `pi()` | `float` | 3.14159… |
-| `random_float()` | `float` | a random number from 0 (included) to 1 (excluded) |
+| `random_float()` | `float` | the same as `random()`, kept for older programs |
 
 **Strings**
 
@@ -1501,6 +1501,30 @@ A Python object stays in Python; the program holds it as an `int` handle (like a
 arrays (Python lists), dictionaries (dicts), sets, and `nungw` arrays (NumPy
 arrays, with their shape; NumPy must be installed). Objects and functions stay in
 Globw. The `pylib.to_...` functions bring a result back.
+
+**A Python module by name.** `import pylib.random` makes the Python module
+`random` usable with a dot, as in Python, and its results become the type of the
+place that takes them:
+
+```
+import pylib.random
+import pylib.math as pymath
+variables:
+    secret as int
+    r as float
+secret = random.randint(1, 100)    ' an int, because secret is an int
+r = pymath.sqrt(2)                 ' a float
+output(pymath.pi)                  ' shown as text
+random.seed(4)                     ' on its own line: the result is let go
+```
+
+- The name is the module's last part (`import pylib.os.path` gives `path`), or the one after `as`.
+- A name that is already a Globw module (`math`, `text`…) must be renamed: `import pylib.math as pymath`.
+- The result is converted where its type is known: assigned to a variable or an element (`int`, `float`, `string`, `bool`, `list of int/float/string`, `nungw`), given to `output`, or returned from a function. Anywhere else (inside `+`, as an argument of a Globw function) is an error before running: put it in a variable first, or convert it with `pylib.to_int(...)` and the other `pylib.to_...`.
+- If Python gives a value that does not fit (a text where an `int` is expected) it is a run-time error.
+- Inside the other `pylib` functions it stays a handle: `pylib.method(random.Random(5), "random")`.
+- `pymath.pi` without brackets reads a value of the module.
+- Every call needs `--allow-run`, as the rest of `pylib`.
 
 ```
 import pylib

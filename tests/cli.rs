@@ -1636,3 +1636,53 @@ fn input_with_a_question_like_python() {
     assert!(stderr.contains("input needs a variable after the question"), "{}", stderr);
     assert!(stderr.contains("the question of input must be text"), "{}", stderr);
 }
+
+#[test]
+fn random_gives_ints_or_floats_by_its_arguments() {
+    let prog = write_prog(
+        "random.gw",
+        "variables:\n    i, n as int\n    x, u as float\nfor(i from 1 to 200)\n    n = random(1, 6)\n    x = random(1.5, 2.0)\n    u = random()\n    if(n < 1 or n > 6 or x < 1.5 or x >= 2.0 or u < 0.0 or u >= 1.0)\n        output(\"out of range\")\n    end if\nend loop\noutput(\"ok\")\n",
+    );
+    let (code, stdout, stderr) = globw(&[prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "ok\n");
+    // two runs do not repeat the same numbers
+    let seq = write_prog("random2.gw", "output(random(1, 1000000), random(0.0, 1.0))\n");
+    let a = globw(&[seq.to_str().unwrap()]).1;
+    let b = globw(&[seq.to_str().unwrap()]).1;
+    assert_ne!(a, b);
+    let bad = write_prog("random_bad.gw", "variables:\n    n as int\nn = random(1.0, 2.0)\noutput(random(1))\n");
+    let (code, _, stderr) = globw(&[bad.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("\"n\" is an int, but here it gets a float"), "{}", stderr);
+    assert!(stderr.contains("random takes two numbers"), "{}", stderr);
+}
+
+#[test]
+fn import_pylib_module_converts_to_the_type_of_the_place() {
+    // checked before running, Python or not
+    let bad = write_prog("pyimport_bad.gw", "import pylib.math
+");
+    let (code, _, stderr) = globw(&["--allow-run", bad.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("\"math\" is already a Globw module"), "{}", stderr);
+    let bad = write_prog("pyimport_bad2.gw", "import pylib.random
+variables:
+    n as int
+n = random.randint(1, 6) + 1
+");
+    let (code, _, stderr) = globw(&["--allow-run", bad.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("a Python value needs a Globw type here"), "{}", stderr);
+    if !has_python("import statistics") {
+        eprintln!("skipped: no Python");
+        return;
+    }
+    let prog = write_prog(
+        "pyimport.gw",
+        "import pylib.random\nimport pylib.math as pymath\nimport pylib.statistics\nvariables:\n    n as int\n    r as float\n    t as string\nrandom.seed(3)\nn = random.randint(5, 5)\nr = pymath.sqrt(16)\nt = pymath.pi\noutput(n, \" \", r, \" \", t)\noutput(statistics.mean([1.0, 2.0, 6.0]))\noutput(pylib.to_int(random.randint(2, 2)) + 1)\n",
+    );
+    let (code, stdout, stderr) = globw(&["--allow-run", prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "5 4.0 3.141592653589793\n3.0\n3\n");
+}

@@ -49,7 +49,17 @@ impl<'p> Checker<'p> {
                 Some(if is_break { TStmt::Break(pos) } else { TStmt::Continue(pos) })
             }
             StmtKind::Assign(target, value) => {
-                let v = self.expr(value);
+                // n = random.randint(1, 6): the Python value becomes the type of n
+                let converted = if super::exprs::is_python(value) && target.rest.is_empty() {
+                    self.lookup(&target.name).and_then(|p| {
+                        let var = self.var(p);
+                        let t = if target.indices.is_empty() { var.full_type() } else { Type::Base(var.ty?) };
+                        super::exprs::python_as(value, &t)
+                    })
+                } else {
+                    None
+                };
+                let v = self.expr(converted.as_ref().unwrap_or(value));
                 if self.is_member_target(target) {
                     return self.assign_member(target, v);
                 }
@@ -646,11 +656,17 @@ impl<'p> Checker<'p> {
     }
 
     fn call_stmt(&mut self, name: &str, args: &[Expr], pos: Pos) -> Option<TStmt> {
+        if name == "pylib.__call" {
+            // random.seed(4) on its own line: the result is let go
+            let call = Expr { kind: ExprKind::Call(name.to_string(), args.to_vec()), pos };
+            return self.call_stmt("pylib.free", &[super::exprs::python_handle(call)], pos);
+        }
         match name {
             "output" => Some(TStmt::Output(
                 args.iter()
                     .map(|a| {
-                        let t = self.expr(a);
+                        let shown = super::exprs::python_as(a, &Type::Base(BaseType::Str));
+                        let t = self.expr(shown.as_ref().unwrap_or(a));
                         if super::exprs::shows_enum(t.ty) { super::exprs::to_str(t) } else { t }
                     })
                     .collect(),
@@ -817,8 +833,9 @@ impl<'p> Checker<'p> {
             }
             (Some(false), None) => Some(TStmt::Return(None, pos)),
             (Some(true), Some(e)) => {
-                let v = self.expr(e);
                 let declared = self.instances[cur].ret.unwrap_or(Type::Unknown);
+                let converted = super::exprs::python_as(e, &declared);
+                let v = self.expr(converted.as_ref().unwrap_or(e));
                 if !fits(declared, v.ty) {
                     let e = Error::new(
                         v.pos,

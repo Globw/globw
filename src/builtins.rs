@@ -194,6 +194,8 @@ pub enum Builtin {
     PyToTexts,
     PyToNungw,
     PyFree,
+    PyPathCall,
+    PyPathGet,
     // module "math" (extra maths)
     MathGcd,
     MathLcm,
@@ -1044,7 +1046,8 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
     (Confirm, "confirm", Sig::Fixed(&[S], Some(Bool))),
     (Ask, "ask", Sig::Fixed(&[S], Some(Str))),
     (Rgb, "rgb", Sig::Fixed(&[I, I, I], Some(Str))),
-    (Random, "random", Sig::Fixed(&[I, I], Some(Int))),
+    // random(1, 6) an int, random(0, 2.5) a float, random() a float from 0 to 1
+    (Random, "random", Sig::Flexible { function: true }),
     (Time, "time", Sig::Fixed(&[], Some(Real))),
     (Camera, "camera", Sig::Fixed(&[R, R, R, R, R], None)),
     (Rotate, "rotate", Sig::Fixed(&[R, R, R], None)),
@@ -1187,6 +1190,9 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
     (PyToTexts, "pylib.to_texts", Sig::Flexible { function: true }),
     (PyToNungw, "pylib.to_nungw", Sig::Flexible { function: true }),
     (PyFree, "pylib.free", Sig::Fixed(&[I], None)),
+    // internal: what `random.randint(1, 100)` becomes after `import pylib.random`
+    (PyPathCall, "pylib.__pcall", Sig::Flexible { function: true }),
+    (PyPathGet, "pylib.__pget", Sig::Fixed(&[S, S], Some(Int))),
     (MathGcd, "math.gcd", Sig::Fixed(&[I, I], Some(Int))),
     (MathLcm, "math.lcm", Sig::Fixed(&[I, I], Some(Int))),
     (MathFactorial, "math.factorial", Sig::Fixed(&[I], Some(Int))),
@@ -3825,7 +3831,7 @@ impl Builtin {
             self,
             PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
                 | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
-                | PyToTexts | PyToNungw | PyFree
+                | PyToTexts | PyToNungw | PyFree | PyPathCall | PyPathGet
         )
     }
 
@@ -3889,7 +3895,8 @@ pub fn catalogue_json() -> String {
         }
     }
     let mut out = String::from("[");
-    for (i, (_b, name, sig)) in TABLE.iter().enumerate() {
+    // internal names (pylib.__call) are not offered to editors
+    for (i, (_b, name, sig)) in TABLE.iter().filter(|(_, n, _)| !n.contains(".__")).enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -4348,14 +4355,34 @@ impl Env {
                 let c = |v: &Value| int(v).clamp(0, 255);
                 Value::Str(format!("#{:02x}{:02x}{:02x}", c(&args[0]), c(&args[1]), c(&args[2])).into())
             }
-            Random => {
-                let (lo, hi) = (int(&args[0]), int(&args[1]));
-                if lo > hi {
-                    return Err(format!("random: the minimum ({}) is greater than the maximum ({})", lo, hi));
+            Random => match args {
+                [] => Value::Real((self.next_random() >> 11) as f64 / (1u64 << 53) as f64),
+                [Value::Int(lo), Value::Int(hi)] => {
+                    let (lo, hi) = (*lo, *hi);
+                    if lo > hi {
+                        return Err(format!("random: the minimum ({}) is greater than the maximum ({})", lo, hi));
+                    }
+                    let span = (hi as i128 - lo as i128 + 1) as u128;
+                    Value::Int((lo as i128 + (self.next_random() as u128 % span) as i128) as i64)
                 }
-                let span = (hi as i128 - lo as i128 + 1) as u128;
-                Value::Int((lo as i128 + (self.next_random() as u128 % span) as i128) as i64)
-            }
+                _ => {
+                    // a float in [min, max)
+                    let (lo, hi) = (real(&args[0]), real(&args[1]));
+                    if lo > hi {
+                        return Err(format!(
+                            "random: the minimum ({}) is greater than the maximum ({})",
+                            crate::vm::format_real(lo),
+                            crate::vm::format_real(hi)
+                        ));
+                    }
+                    if !(lo.is_finite() && hi.is_finite()) {
+                        return Err("random: the minimum and the maximum must be finite numbers".to_string());
+                    }
+                    let u = (self.next_random() >> 11) as f64 / (1u64 << 53) as f64;
+                    let x = lo + u * (hi - lo);
+                    Value::Real(if x >= hi && hi > lo { lo.max(hi - (hi - lo) * f64::EPSILON) } else { x })
+                }
+            },
             Time => Value::Real(self.start.elapsed().as_secs_f64()),
             Sin => Value::Real(real(&args[0]).to_radians().sin()),
             Cos => Value::Real(real(&args[0]).to_radians().cos()),

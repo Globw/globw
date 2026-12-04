@@ -88,6 +88,9 @@ static API: OnceLock<Result<Api, String>> = OnceLock::new();
 thread_local! {
     /// the Python objects the program holds, by handle (1, 2, 3, ...)
     static HANDLES: RefCell<(HashMap<i64, usize>, i64)> = RefCell::new((HashMap::new(), 0));
+    /// handles made by `random.randint(...)` after `import pylib.random`: the conversion
+    /// that takes them lets them go, so a loop does not pile up Python objects
+    static TEMPS: RefCell<std::collections::HashSet<i64>> = RefCell::new(std::collections::HashSet::new());
     /// numpy, once a conversion needed it (0 when it is not installed)
     static NUMPY: RefCell<Option<usize>> = const { RefCell::new(None) };
 }
@@ -712,7 +715,7 @@ pub(super) fn py_is_none(h: i64) -> Result<bool, String> {
     Ok(api()?.none as P == o)
 }
 
-pub(super) fn py_to_int(h: i64) -> Result<i64, String> {
+fn py_to_int_held(h: i64) -> Result<i64, String> {
     let o = obj(h)?;
     with_gil(|a| unsafe {
         let n = (a.as_i64)(o);
@@ -723,7 +726,7 @@ pub(super) fn py_to_int(h: i64) -> Result<i64, String> {
     })
 }
 
-pub(super) fn py_to_real(h: i64) -> Result<f64, String> {
+fn py_to_real_held(h: i64) -> Result<f64, String> {
     let o = obj(h)?;
     with_gil(|a| unsafe {
         let x = (a.as_f64)(o);
@@ -734,7 +737,7 @@ pub(super) fn py_to_real(h: i64) -> Result<f64, String> {
     })
 }
 
-pub(super) fn py_to_text(h: i64) -> Result<String, String> {
+fn py_to_text_held(h: i64) -> Result<String, String> {
     let o = obj(h)?;
     with_gil(|a| unsafe {
         let s = (a.str_of)(o);
@@ -753,7 +756,7 @@ pub(super) fn py_to_text(h: i64) -> Result<String, String> {
     })
 }
 
-pub(super) fn py_to_bool(h: i64) -> Result<bool, String> {
+fn py_to_bool_held(h: i64) -> Result<bool, String> {
     let o = obj(h)?;
     with_gil(|a| match unsafe { (a.is_true)(o) } {
         -1 => Err(error(a)),
@@ -793,7 +796,7 @@ fn py_items<T>(h: i64, what: &str, each: impl Fn(&Api, P) -> Result<T, String>) 
     })
 }
 
-pub(super) fn py_to_ints(h: i64) -> Result<Vec<Value>, String> {
+fn py_to_ints_held(h: i64) -> Result<Vec<Value>, String> {
     py_items(h, "pylib.to_ints", |a, x| unsafe {
         let n = (a.as_i64)(x);
         if n == -1 && !(a.err_occurred)().is_null() {
@@ -803,7 +806,7 @@ pub(super) fn py_to_ints(h: i64) -> Result<Vec<Value>, String> {
     })
 }
 
-pub(super) fn py_to_reals(h: i64) -> Result<Vec<Value>, String> {
+fn py_to_reals_held(h: i64) -> Result<Vec<Value>, String> {
     py_items(h, "pylib.to_floats", |a, x| unsafe {
         let v = (a.as_f64)(x);
         if v == -1.0 && !(a.err_occurred)().is_null() {
@@ -813,14 +816,14 @@ pub(super) fn py_to_reals(h: i64) -> Result<Vec<Value>, String> {
     })
 }
 
-pub(super) fn py_to_texts(h: i64) -> Result<Vec<Value>, String> {
+fn py_to_texts_held(h: i64) -> Result<Vec<Value>, String> {
     py_items(h, "pylib.to_texts", |a, x| unsafe {
         text_of(a, x).map(|s| Value::Str(Rc::from(s))).ok_or_else(|| "it cannot be shown as text".to_string())
     })
 }
 
 /// Any array-like Python object (a NumPy array, nested lists) as a nungw array.
-pub(super) fn py_to_nungw(h: i64) -> Result<Value, String> {
+fn py_to_nungw_held(h: i64) -> Result<Value, String> {
     let o = obj(h)?;
     with_gil(|a| unsafe {
         let np = numpy(a)?;
@@ -857,10 +860,135 @@ pub(super) fn py_to_nungw(h: i64) -> Result<Value, String> {
     })
 }
 
+/// A temporary handle (from a call through `import pylib.x`) is let go once converted.
+fn release(h: i64) {
+    if TEMPS.with(|t| t.borrow_mut().remove(&h)) {
+        let _ = py_free(h);
+    }
+}
+
+/// `module.attr` (attr may be a dotted chain), as a new reference.
+unsafe fn path_attr(a: &Api, module: &str, attr: &str) -> Result<P, String> {
+    let c = cstr(module, "module name")?;
+    let mut o = (a.import)(c.as_ptr());
+    if o.is_null() {
+        let e = error(a);
+        if e.contains("ModuleNotFoundError") {
+            let top = module.split('.').next().unwrap_or(module);
+            return Err(format!("{} (install it with: python -m pip install {})", e, top));
+        }
+        return Err(e);
+    }
+    let mut path = module.to_string();
+    for part in attr.split('.') {
+        let name = cstr(part, "name")?;
+        let next = (a.get_attr)(o, name.as_ptr());
+        (a.decref)(o);
+        if next.is_null() {
+            let e = error(a);
+            return Err(if e.contains("AttributeError") {
+                format!("Python's {} has no \"{}\"", path, part)
+            } else {
+                e
+            });
+        }
+        path.push('.');
+        path.push_str(part);
+        o = next;
+    }
+    Ok(o)
+}
+
+fn temp(h: i64) -> i64 {
+    TEMPS.with(|t| t.borrow_mut().insert(h));
+    h
+}
+
+/// `random.randint(1, 100)` after `import pylib.random`.
+pub(super) fn py_path_call(module: &str, attr: &str, values: &[Value]) -> Result<i64, String> {
+    with_gil(|a| unsafe {
+        let f = path_attr(a, module, attr)?;
+        let mut args = Vec::with_capacity(values.len());
+        for v in values {
+            match to_py(a, v) {
+                Ok(p) => args.push(p),
+                Err(e) => {
+                    args.iter().for_each(|&p| (a.decref)(p));
+                    (a.decref)(f);
+                    return Err(e);
+                }
+            }
+        }
+        let r = call_obj(a, f, &args);
+        args.iter().for_each(|&p| (a.decref)(p));
+        (a.decref)(f);
+        keep(a, r?)
+    })
+    .map(temp)
+}
+
+/// `math.pi` after `import pylib.math as pymath`.
+pub(super) fn py_path_get(module: &str, attr: &str) -> Result<i64, String> {
+    with_gil(|a| unsafe {
+        let o = path_attr(a, module, attr)?;
+        keep(a, o)
+    })
+    .map(temp)
+}
+
 pub(super) fn py_free(h: i64) -> Result<(), String> {
+    TEMPS.with(|t| t.borrow_mut().remove(&h));
     let o = HANDLES.with(|t| t.borrow_mut().0.remove(&h)).ok_or_else(|| format!("pylib.free: {} is not a Python object", h))?;
     with_gil(|a| {
         unsafe { (a.decref)(o as P) };
         Ok(())
     })
+}
+
+pub(super) fn py_to_int(h: i64) -> Result<i64, String> {
+    let r = py_to_int_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_real(h: i64) -> Result<f64, String> {
+    let r = py_to_real_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_text(h: i64) -> Result<String, String> {
+    let r = py_to_text_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_bool(h: i64) -> Result<bool, String> {
+    let r = py_to_bool_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_ints(h: i64) -> Result<Vec<Value>, String> {
+    let r = py_to_ints_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_reals(h: i64) -> Result<Vec<Value>, String> {
+    let r = py_to_reals_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_texts(h: i64) -> Result<Vec<Value>, String> {
+    let r = py_to_texts_held(h);
+    release(h);
+    r
+}
+
+pub(super) fn py_to_nungw(h: i64) -> Result<Value, String> {
+    let r = py_to_nungw_held(h);
+    release(h);
+    r
 }

@@ -2,6 +2,12 @@
 
 ## 0.1.8 — unreleased
 
+- **One `random`** for ints and floats: `random(1, 6)` is an int from 1 to 6,
+  `random(0, 2.5)` a float from 0 to 2.5, `random()` a float from 0 to 1.
+  `random_float()` still works.
+- **`import pylib.random`**: a Python module used with a dot, as in Python
+  (`secret = random.randint(1, 100)`); its results become the type of the
+  variable, `output` or `return` that takes them, checked before running.
 - **`input` with a question**, as in Python: `input("How old are you? ", age)`
   prints the question without a newline and reads the answer on the same line,
   converted to the variable's declared type (an `int` variable needs a whole

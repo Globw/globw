@@ -73,7 +73,7 @@ gw hello.gw
   publishes community libraries.
 - **A way out to Python** — when Globw has no library for a job, `pylib`
   calls Python's, through the Python installed on the computer
-  (`pylib.module("pandas")`; needs `--allow-run`). The built-in modules come first.
+  (`import pylib.random`, then `n = random.randint(1, 6)`, converted to the type of `n`; needs `--allow-run`). The built-in modules come first.
 - **Cross-platform** — Windows, macOS and Linux.
 
 ## Install

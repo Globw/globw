@@ -86,6 +86,15 @@ pub fn check(b: Builtin, a: &[Type]) -> Result<Checked, CheckError> {
     }
     let arity = |n: usize| if a.len() == n { Ok(()) } else { Err(CheckError::Arity(n)) };
     match b {
+        Random => match a {
+            [] => ok(vec![], Type::Base(Real)),
+            [Type::Base(Int), Type::Base(Int)] => ok(none(2), Type::Base(Int)),
+            [Type::Base(x), Type::Base(y)] if numeric(*x) && numeric(*y) => {
+                ok(vec![Some(Real), Some(Real)], Type::Base(Real))
+            }
+            [_, _] => other("random takes two numbers: random(1, 6) gives an int, random(0, 2.5) a float"),
+            _ => other("random takes two numbers (random(1, 6), random(0.5, 2.0)) or none (random() is a float from 0 to 1)"),
+        },
         ToInt => {
             arity(1)?;
             match a[0] {
@@ -447,7 +456,8 @@ pub fn check(b: Builtin, a: &[Type]) -> Result<Checked, CheckError> {
                 _ => other("the third argument must be a list of numbers"),
             }
         }
-        PyCall | PyMethod | PyCallWith | PyMethodWith | PyValue | PyItem | PyToInts | PyToReals | PyToTexts | PyToNungw => {
+        PyCall | PyMethod | PyCallWith | PyMethodWith | PyValue | PyItem | PyToInts | PyToReals | PyToTexts | PyToNungw
+        | PyPathCall => {
             // a value that can travel to Python: simple values, lists, dictionaries, sets, nungw arrays
             let goes = |t: &Type| {
                 matches!(t, Type::Base(_) | Type::Array(_) | Type::List(_) | Type::ListOf(_) | Type::Dict(..) | Type::Set(_) | Type::Grid | Type::Enum(_))
@@ -496,6 +506,13 @@ pub fn check(b: Builtin, a: &[Type]) -> Result<Checked, CheckError> {
                     handles(2)?;
                 }
                 PyValue => arity(1)?,
+                PyPathCall => {
+                    if a.len() < 2 {
+                        return Err(CheckError::Arity(2));
+                    }
+                    name(0)?;
+                    name(1)?;
+                }
                 PyItem => {
                     arity(2)?;
                     handle(0)?;
@@ -510,7 +527,7 @@ pub fn check(b: Builtin, a: &[Type]) -> Result<Checked, CheckError> {
             }
             let first = match b {
                 PyCall => 1,
-                PyMethod => 2,
+                PyMethod | PyPathCall => 2,
                 PyValue => 0,
                 _ => a.len(),
             };
@@ -5457,7 +5474,7 @@ pub(crate) fn cap_check(b: Builtin, args: &[Value]) -> Result<(), String> {
         }
         PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
         | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
-        | PyToTexts | PyToNungw | PyFree => {
+        | PyToTexts | PyToNungw | PyFree | PyPathCall | PyPathGet => {
             if !c.run {
                 return Err(deny("the pylib module", "--allow-run"));
             }
@@ -9241,6 +9258,10 @@ pub fn call(b: Builtin, args: &[Value]) -> Result<Value, String> {
         #[cfg(feature = "native")]
         PyToNungw => py_to_nungw(int(&args[0]))?,
         #[cfg(feature = "native")]
+        PyPathCall => Value::Int(py_path_call(text(&args[0]), text(&args[1]), &args[2..])?),
+        #[cfg(feature = "native")]
+        PyPathGet => Value::Int(py_path_get(text(&args[0]), text(&args[1]))?),
+        #[cfg(feature = "native")]
         PyFree => {
             py_free(int(&args[0]))?;
             Value::Null
@@ -9248,7 +9269,7 @@ pub fn call(b: Builtin, args: &[Value]) -> Result<Value, String> {
         #[cfg(not(feature = "native"))]
         PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
         | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
-        | PyToTexts | PyToNungw | PyFree => return Err("the pylib module is not available in the web playground".to_string()),
+        | PyToTexts | PyToNungw | PyFree | PyPathCall | PyPathGet => return Err("the pylib module is not available in the web playground".to_string()),
 
         // math
         MathGcd => Value::Int(gcd(int(&args[0]), int(&args[1]))),

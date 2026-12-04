@@ -242,7 +242,13 @@ impl Parser {
 
     fn module_name(&mut self) -> Result<String, Error> {
         match self.tok().clone() {
-            Tok::Name(n) if n.contains('.') => self.fail(format!("\"{}\": a module name cannot contain dots", n)),
+            // import pylib.random: a Python module, reached through pylib
+            Tok::Name(n) if n.starts_with("pylib.") && n.len() > 6 && !n.ends_with('.') && !n.contains("..") => {
+                self.advance();
+                Ok(n)
+            }
+            Tok::Name(n) if n.contains('.') => self.fail(format!("\"{}\": a module name cannot contain dots", n))
+                .map_err(|e| e.with_hint("to use a Python module write import pylib.name, like import pylib.random")),
             Tok::Name(n) => {
                 self.advance();
                 Ok(n)
