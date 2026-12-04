@@ -169,6 +169,31 @@ pub enum Builtin {
     FfiPeekInt,
     FfiPeekI32,
     FfiPeekReal,
+    // module "pylib" (Python's libraries, through the Python installed on the computer)
+    PyVersion,
+    PyModule,
+    PyEval,
+    PyRun,
+    PyGet,
+    PySet,
+    PyShare,
+    PyCall,
+    PyMethod,
+    PyCallWith,
+    PyMethodWith,
+    PyValue,
+    PyItem,
+    PyLen,
+    PyIsNone,
+    PyToInt,
+    PyToReal,
+    PyToText,
+    PyToBool,
+    PyToInts,
+    PyToReals,
+    PyToTexts,
+    PyToNungw,
+    PyFree,
     // module "math" (extra maths)
     MathGcd,
     MathLcm,
@@ -1138,6 +1163,30 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
     (FfiPeekInt, "ffi.peek_int", Sig::Fixed(&[I, I], Some(Int))),
     (FfiPeekI32, "ffi.peek_i32", Sig::Fixed(&[I, I], Some(Int))),
     (FfiPeekReal, "ffi.peek_real", Sig::Fixed(&[I, I], Some(Real))),
+    (PyVersion, "pylib.version", Sig::Fixed(&[], Some(Str))),
+    (PyModule, "pylib.module", Sig::Fixed(&[S], Some(Int))),
+    (PyEval, "pylib.eval", Sig::Fixed(&[S], Some(Int))),
+    (PyRun, "pylib.run", Sig::Fixed(&[S], None)),
+    (PyGet, "pylib.get", Sig::Fixed(&[I, S], Some(Int))),
+    (PySet, "pylib.set", Sig::Fixed(&[I, S, I], None)),
+    (PyShare, "pylib.share", Sig::Fixed(&[S, I], None)),
+    (PyCall, "pylib.call", Sig::Flexible { function: true }),
+    (PyMethod, "pylib.method", Sig::Flexible { function: true }),
+    (PyCallWith, "pylib.call_with", Sig::Flexible { function: true }),
+    (PyMethodWith, "pylib.method_with", Sig::Flexible { function: true }),
+    (PyValue, "pylib.value", Sig::Flexible { function: true }),
+    (PyItem, "pylib.item", Sig::Flexible { function: true }),
+    (PyLen, "pylib.len", Sig::Fixed(&[I], Some(Int))),
+    (PyIsNone, "pylib.is_none", Sig::Fixed(&[I], Some(Bool))),
+    (PyToInt, "pylib.to_int", Sig::Fixed(&[I], Some(Int))),
+    (PyToReal, "pylib.to_float", Sig::Fixed(&[I], Some(Real))),
+    (PyToText, "pylib.to_text", Sig::Fixed(&[I], Some(Str))),
+    (PyToBool, "pylib.to_bool", Sig::Fixed(&[I], Some(Bool))),
+    (PyToInts, "pylib.to_ints", Sig::Flexible { function: true }),
+    (PyToReals, "pylib.to_floats", Sig::Flexible { function: true }),
+    (PyToTexts, "pylib.to_texts", Sig::Flexible { function: true }),
+    (PyToNungw, "pylib.to_nungw", Sig::Flexible { function: true }),
+    (PyFree, "pylib.free", Sig::Fixed(&[I], None)),
     (MathGcd, "math.gcd", Sig::Fixed(&[I, I], Some(Int))),
     (MathLcm, "math.lcm", Sig::Fixed(&[I, I], Some(Int))),
     (MathFactorial, "math.factorial", Sig::Fixed(&[I], Some(Int))),
@@ -3615,7 +3664,7 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
 
 /// Built-in modules provided by the interpreter (imported with `import <name>`).
 pub const BUILTIN_MODULES: &[&str] = &[
-    "text", "hash", "web", "data", "clock", "encode", "shell", "ui", "ffi", "math", "bits", "base", "roman", "temp", "angle",
+    "text", "hash", "web", "data", "clock", "encode", "shell", "ui", "ffi", "pylib", "math", "bits", "base", "roman", "temp", "angle",
     "percent", "geom", "length", "weight", "size", "duration", "geo", "ordinal", "fib", "prime", "str", "hex", "url",
     "case", "slug", "ascii", "morse", "caesar", "rot13", "leet", "nato", "color", "valid", "luhn", "isbn", "uuid",
     "crc", "env", "path", "os", "dir", "file", "tmp", "args", "csv", "stats", "tax", "compass",
@@ -3769,6 +3818,17 @@ impl Builtin {
     }
 
     /// Functions return a value and are used in expressions; procedures are statements.
+    /// A pylib call: Python may print, so Globw's own output is flushed first.
+    pub fn is_pylib(self) -> bool {
+        use Builtin::*;
+        matches!(
+            self,
+            PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
+                | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
+                | PyToTexts | PyToNungw | PyFree
+        )
+    }
+
     pub fn is_function(self) -> bool {
         match self.entry().2 {
             Sig::Fixed(_, ret) => ret.is_some(),

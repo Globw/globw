@@ -2448,7 +2448,7 @@ impl<'m> Vm<'m> {
                             put!(dst, Value::Bool(has));
                         }
                         _ => {
-                            if matches!(b, Builtin::Message | Builtin::Confirm | Builtin::Ask) {
+                            if matches!(b, Builtin::Message | Builtin::Confirm | Builtin::Ask) || b.is_pylib() {
                                 let _ = output.flush();
                             }
                             let start = base + first as usize;

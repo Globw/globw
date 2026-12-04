@@ -1411,7 +1411,7 @@ directories. A bare flag (no `=`) grants the whole category.
 
 | Flag | Permits |
 |---|---|
-| `--allow-run` | `shell.run`, the `proc` module, and the `ffi` module (native code) |
+| `--allow-run` | `shell.run`, the `proc` module, the `ffi` module (native code) and the `pylib` module (Python) |
 | `--allow-net` | the `web`, `serve` and `net` modules, and `ai` requests |
 | `--allow-read` | reading files, and `db.open` / `db.value` / `db.query` |
 | `--allow-write` | `write_file`, the `chart` module, and `db.run` |
@@ -1476,6 +1476,74 @@ n = ffi.int(m, "memset", [ffi.buffer(a), 0, 24])             ' zero the array in
   The plain build stays pure-Rust (no libffi, single binary) and reports a clear
   error if `ffi.call_*` is used without the feature. Structs and callbacks are
   out of scope either way; the signature is assumed to match, as with any FFI.
+
+### 6.20 Python's libraries (`pylib`)
+
+`pylib` is a way out to Python's libraries for the times Globw has no library of
+its own for a job: `import pylib`, then import a Python module and call it. It is
+not how Globw is meant to be written; the built-in modules come first.
+
+`pylib` uses the Python already installed on the computer; nothing of Python is
+inside `gw`. The first `pylib` call finds it: `GLOBW_PYTHON` (the path of a
+`python` executable) when it is set, else `python`, `py -3` and `python3` on
+Windows, `python3` and `python` elsewhere: the first whose library loads. Its
+module search path comes along, so a virtual environment's packages are found
+too. Starting Python adds about 0.1 s, once.
+
+Python code can read and write files, use the network and run commands, out of
+reach of Globw's permissions, so **every `pylib` function needs `--allow-run`**.
+
+A Python object stays in Python; the program holds it as an `int` handle (like a
+`db` connection). Plain Globw values passed to `pylib.call`, `pylib.method` and
+`pylib.value` become Python objects: `int`, `float`, `string`, `bool`, lists and
+arrays (Python lists), dictionaries (dicts), sets, and `nungw` arrays (NumPy
+arrays, with their shape; NumPy must be installed). Objects and functions stay in
+Globw. The `pylib.to_...` functions bring a result back.
+
+```
+import pylib
+variables:
+    np, a as int
+    g as nungw of float
+np = pylib.module("numpy")
+a = pylib.method(np, "linspace", 0.0, 1.0, 5)   ' numpy.linspace(0.0, 1.0, 5)
+g = pylib.to_nungw(a)                           ' nungw[0.0, 0.25, 0.5, 0.75, 1.0]
+output(pylib.to_float(pylib.method(a, "mean"))) ' 0.5
+```
+
+| Function | Result | What it does |
+|---|---|---|
+| `pylib.module(name)` | `int` | imports a Python module (`"numpy"`, `"os.path"`) |
+| `pylib.call(f, values...)` | `int` | calls `f` with Globw values, turned into Python objects |
+| `pylib.method(o, name, values...)` | `int` | calls the method `name` of `o` the same way |
+| `pylib.call_with(f, handles)` | `int` | calls `f` with Python objects the program already holds (a list of handles) |
+| `pylib.method_with(o, name, handles)` | `int` | the same for a method |
+| `pylib.get(o, name)` | `int` | the attribute `o.name` |
+| `pylib.set(o, name, h)` | — | sets `o.name` to the object `h` |
+| `pylib.item(o, k)` | `int` | `o[k]`: a position counted from 1 for a sequence, or a key for a dictionary |
+| `pylib.len(o)` | `int` | `len(o)` |
+| `pylib.value(v)` | `int` | a Globw value as a Python object |
+| `pylib.eval(expr)` | `int` | the value of a Python expression |
+| `pylib.run(code)` | — | runs Python statements (definitions, imports) |
+| `pylib.share(name, h)` | — | makes the object `h` a variable `name` for `pylib.eval` and `pylib.run` |
+| `pylib.to_int(h)`, `pylib.to_float(h)`, `pylib.to_text(h)`, `pylib.to_bool(h)` | `int`, `float`, `string`, `bool` | the object as a Globw value (`to_text` is Python's `str`, `to_bool` its truth) |
+| `pylib.to_ints(h)`, `pylib.to_floats(h)`, `pylib.to_texts(h)` | a list | the items of any Python iterable |
+| `pylib.to_nungw(h)` | `nungw of float` | any array-like object (a NumPy array, nested lists) as a `nungw` array |
+| `pylib.is_none(h)` | `bool` | whether the object is `None` |
+| `pylib.free(h)` | — | lets go of the object (handles are kept until freed or the program ends) |
+| `pylib.version()` | `string` | the Python version in use, e.g. `"3.14.10"` |
+
+- `pylib.eval`, `pylib.run` and `pylib.share` share one namespace, so a function
+  defined with `pylib.run` can be called later with `pylib.eval("name")`.
+- A Python exception becomes a run-time error that `try` can catch:
+  `Python raised ZeroDivisionError: division by zero`. A missing module also
+  says how to install it (`python -m pip install ...`).
+- Python's `print` and Globw's `output` appear in the order they ran.
+- Keyword arguments are passed through Python: `pylib.share("df", d)` then
+  `pylib.eval("df.to_csv('out.csv', index=False)")`.
+- Each call crosses from Globw to Python and back: fine for calling a library,
+  slow inside a loop of millions of turns. Work that runs in Python runs at
+  Python's speed, on one core.
 
 ## 7. Errors
 

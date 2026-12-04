@@ -1518,3 +1518,94 @@ fn version_flag_prints_the_version() {
         assert_eq!(stdout.trim(), format!("gw {}", globw::version()));
     }
 }
+
+/// A Python that pylib can use, when this machine has one (the pylib tests that
+/// need Python are skipped without it).
+fn has_python(code: &str) -> bool {
+    ["python", "python3"].iter().any(|exe| Command::new(exe).args(["-c", code]).output().map(|o| o.status.success()).unwrap_or(false))
+}
+
+fn write_prog(name: &str, src: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("globw_pylib_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let prog = dir.join(name);
+    std::fs::write(&prog, src).unwrap();
+    prog
+}
+
+#[test]
+fn pylib_needs_allow_run() {
+    let prog = write_prog("deny.gw", "import pylib\noutput(pylib.version())\n");
+    let (code, _, stderr) = globw(&[prog.to_str().unwrap()]);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("the pylib module is not permitted") && stderr.contains("--allow-run"), "{}", stderr);
+}
+
+#[test]
+fn pylib_arguments_are_checked_before_running() {
+    let prog = write_prog(
+        "types.gw",
+        "import pylib\nvariables:\n    b as Box\n    h as int\nclass Box\n    variables:\n        n as int\nend class\nb = new Box()\nh = pylib.call(pylib.eval(\"print\"), b)\nh = pylib.item(h, 1.5)\n",
+    );
+    let (code, _, stderr) = globw(&["--allow-run", prog.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("cannot go to Python"), "{}", stderr);
+    assert!(stderr.contains("pylib.item takes a position"), "{}", stderr);
+}
+
+#[test]
+fn pylib_calls_python_and_converts_values() {
+    if !has_python("import json, math") {
+        eprintln!("skipped: no Python on this machine");
+        return;
+    }
+    let prog = write_prog(
+        "calls.gw",
+        r#"import pylib
+variables:
+    m, j, d, h as int
+    xs as list of float
+    err as string
+output("before")
+m = pylib.module("math")
+output(pylib.to_int(pylib.method(m, "gcd", 84, 36)))
+output(pylib.to_float(pylib.method(m, "sqrt", 16.0)))
+j = pylib.module("json")
+output(pylib.to_text(pylib.method(j, "dumps", [1, 2, 3])))
+d = pylib.method(j, "loads", "{\"a\": [3, 1, 2]}")
+output(pylib.len(pylib.item(d, "a")), " ", pylib.to_int(pylib.item(pylib.item(d, "a"), 1)))
+xs = pylib.to_floats(pylib.eval("[x / 2 for x in range(3)]"))
+output(xs)
+pylib.run("def shout(s):\n    print('python says', s)\n    return s.upper()")
+output(pylib.to_text(pylib.call(pylib.eval("shout"), "hi")))
+output(pylib.is_none(pylib.eval("None")))
+try
+    h = pylib.eval("1 / 0")
+catch err
+    output(err)
+end try
+output("after")
+"#,
+    );
+    let (code, stdout, stderr) = globw(&["--allow-run", prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(
+        stdout,
+        "before\n12\n4.0\n[1, 2, 3]\n3 3\n[0.0, 0.5, 1.0]\npython says hi\nHI\ntrue\nPython raised ZeroDivisionError: division by zero\nafter\n"
+    );
+}
+
+#[test]
+fn pylib_moves_nungw_arrays_through_numpy() {
+    if !has_python("import numpy") {
+        eprintln!("skipped: no Python with NumPy on this machine");
+        return;
+    }
+    let prog = write_prog(
+        "numpy.gw",
+        "import pylib\nimport nungw\nvariables:\n    np, a as int\n    g as nungw of float\ng = nungw.reshape(nungw.of([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), [2, 3])\nnp = pylib.module(\"numpy\")\na = pylib.value(g)\noutput(pylib.to_text(pylib.get(a, \"shape\")), \" \", pylib.to_float(pylib.method(a, \"sum\")))\ng = pylib.to_nungw(pylib.method(np, \"eye\", 3))\noutput(nungw.shape(g), \" \", nungw.sum(g))\n",
+    );
+    let (code, stdout, stderr) = globw(&["--allow-run", prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "(2, 3) 21.0\n[3, 3] 3.0\n");
+}

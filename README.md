@@ -71,6 +71,9 @@ gw hello.gw
   to read handwritten digits in seconds, then reads the ones you draw.
 - **A real package manager** — [`gwget`](#packages-with-gwget) installs and
   publishes community libraries.
+- **A way out to Python** — when Globw has no library for a job, `pylib`
+  calls Python's, through the Python installed on the computer
+  (`pylib.module("pandas")`; needs `--allow-run`). The built-in modules come first.
 - **Cross-platform** — Windows, macOS and Linux.
 
 ## Install

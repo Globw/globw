@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.49.0
+
+- Highlighting for the `pylib` module (Python's libraries, gw 0.1.8), and for
+  `ui`, `ffi`, `model` and `jit`, which were missing. Completion and hover pick
+  up the `pylib.*` functions from `gw --builtins`.
+
 ## 1.48.0
 
 - **Debugger** (needs gw 0.1.6): breakpoints, step over / into / out, pause, the

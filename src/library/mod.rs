@@ -447,6 +447,87 @@ pub fn check(b: Builtin, a: &[Type]) -> Result<Checked, CheckError> {
                 _ => other("the third argument must be a list of numbers"),
             }
         }
+        PyCall | PyMethod | PyCallWith | PyMethodWith | PyValue | PyItem | PyToInts | PyToReals | PyToTexts | PyToNungw => {
+            // a value that can travel to Python: simple values, lists, dictionaries, sets, nungw arrays
+            let goes = |t: &Type| {
+                matches!(t, Type::Base(_) | Type::Array(_) | Type::List(_) | Type::ListOf(_) | Type::Dict(..) | Type::Set(_) | Type::Grid | Type::Enum(_))
+            };
+            let handle = |i: usize| {
+                if a.get(i) == Some(&Type::Base(Int)) {
+                    Ok(())
+                } else {
+                    Err(CheckError::Arg { index: i, expected: Type::Base(Int) })
+                }
+            };
+            let name = |i: usize| {
+                if a.get(i) == Some(&Type::Base(Str)) {
+                    Ok(())
+                } else {
+                    Err(CheckError::Arg { index: i, expected: Type::Base(Str) })
+                }
+            };
+            let handles = |i: usize| match a.get(i).copied().and_then(collection) {
+                Some(Int) => Ok(()),
+                _ => other(format!("argument {} must be a list of pylib handles (ints)", i + 1)),
+            };
+            match b {
+                PyCall => {
+                    if a.is_empty() {
+                        return Err(CheckError::Arity(1));
+                    }
+                    handle(0)?;
+                }
+                PyMethod => {
+                    if a.len() < 2 {
+                        return Err(CheckError::Arity(2));
+                    }
+                    handle(0)?;
+                    name(1)?;
+                }
+                PyCallWith => {
+                    arity(2)?;
+                    handle(0)?;
+                    handles(1)?;
+                }
+                PyMethodWith => {
+                    arity(3)?;
+                    handle(0)?;
+                    name(1)?;
+                    handles(2)?;
+                }
+                PyValue => arity(1)?,
+                PyItem => {
+                    arity(2)?;
+                    handle(0)?;
+                    if !matches!(a[1], Type::Base(Int | Str)) {
+                        return other("pylib.item takes a position (int, from 1) or a key (string)");
+                    }
+                }
+                _ => {
+                    arity(1)?;
+                    handle(0)?;
+                }
+            }
+            let first = match b {
+                PyCall => 1,
+                PyMethod => 2,
+                PyValue => 0,
+                _ => a.len(),
+            };
+            for (index, t) in a.iter().enumerate().skip(first) {
+                if !goes(t) {
+                    return other(format!("argument {} cannot go to Python: objects and functions stay in Globw", index + 1));
+                }
+            }
+            let ret = match b {
+                PyToInts => Type::List(Some(Int)),
+                PyToReals => Type::List(Some(Real)),
+                PyToTexts => Type::List(Some(Str)),
+                PyToNungw => Type::Grid,
+                _ => Type::Base(Int),
+            };
+            ok(none(a.len()), ret)
+        }
         FfiBuffer => {
             arity(1)?;
             if a[0] != Type::Grid {
@@ -1669,6 +1750,22 @@ fn enum_text(v: &Value, names: &Value) -> String {
 mod ffi;
 #[cfg(feature = "native")]
 use ffi::*;
+
+// ---- module "pylib": Python's libraries, through the installed Python (in pylib.rs) ----
+#[cfg(feature = "native")]
+mod pylib;
+#[cfg(feature = "native")]
+use pylib::*;
+
+/// A list of pylib handles (a list or array of ints).
+#[cfg(feature = "native")]
+fn handle_list(v: &Value) -> Vec<i64> {
+    match v {
+        Value::Seq(s) => s.borrow().iter().map(int).collect(),
+        Value::Packed(p) => p.borrow().values().iter().map(int).collect(),
+        _ => Vec::new(),
+    }
+}
 
 // ---------------------------------------------------------------- helpers for the extra modules
 
@@ -5356,6 +5453,13 @@ pub(crate) fn cap_check(b: Builtin, args: &[Value]) -> Result<(), String> {
         | FfiAlloc | FfiPokeInt | FfiPokeI32 | FfiPokeReal | FfiPeekInt | FfiPeekI32 | FfiPeekReal => {
             if !c.run {
                 return Err(deny("the ffi module", "--allow-run"));
+            }
+        }
+        PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
+        | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
+        | PyToTexts | PyToNungw | PyFree => {
+            if !c.run {
+                return Err(deny("the pylib module", "--allow-run"));
             }
         }
         WebGet | WebPost | WebStatus | WebDownload => check_host(&c.net, text(&args[0]), "the web module")?,
@@ -9080,6 +9184,71 @@ pub fn call(b: Builtin, args: &[Value]) -> Result<Value, String> {
         | FfiAlloc | FfiPokeInt | FfiPokeI32 | FfiPokeReal | FfiPeekInt | FfiPeekI32 | FfiPeekReal => {
             return Err("the ffi module is not available in the web playground".to_string())
         }
+
+        #[cfg(feature = "native")]
+        PyVersion => string(py_version()?),
+        #[cfg(feature = "native")]
+        PyModule => Value::Int(py_module(text(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyEval => Value::Int(py_eval(text(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyRun => {
+            py_run(text(&args[0]))?;
+            Value::Null
+        }
+        #[cfg(feature = "native")]
+        PyGet => Value::Int(py_get(int(&args[0]), text(&args[1]))?),
+        #[cfg(feature = "native")]
+        PySet => {
+            py_set(int(&args[0]), text(&args[1]), int(&args[2]))?;
+            Value::Null
+        }
+        #[cfg(feature = "native")]
+        PyShare => {
+            py_share(text(&args[0]), int(&args[1]))?;
+            Value::Null
+        }
+        #[cfg(feature = "native")]
+        PyCall => Value::Int(py_call(int(&args[0]), None, &args[1..])?),
+        #[cfg(feature = "native")]
+        PyMethod => Value::Int(py_call(int(&args[0]), Some(text(&args[1])), &args[2..])?),
+        #[cfg(feature = "native")]
+        PyCallWith => Value::Int(py_call_with(int(&args[0]), None, &handle_list(&args[1]))?),
+        #[cfg(feature = "native")]
+        PyMethodWith => Value::Int(py_call_with(int(&args[0]), Some(text(&args[1])), &handle_list(&args[2]))?),
+        #[cfg(feature = "native")]
+        PyValue => Value::Int(py_value(&args[0])?),
+        #[cfg(feature = "native")]
+        PyItem => Value::Int(py_item(int(&args[0]), &args[1])?),
+        #[cfg(feature = "native")]
+        PyLen => Value::Int(py_len(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyIsNone => Value::Bool(py_is_none(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToInt => Value::Int(py_to_int(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToReal => Value::Real(py_to_real(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToText => string(py_to_text(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToBool => Value::Bool(py_to_bool(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToInts => list(py_to_ints(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToReals => list(py_to_reals(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToTexts => list(py_to_texts(int(&args[0]))?),
+        #[cfg(feature = "native")]
+        PyToNungw => py_to_nungw(int(&args[0]))?,
+        #[cfg(feature = "native")]
+        PyFree => {
+            py_free(int(&args[0]))?;
+            Value::Null
+        }
+        #[cfg(not(feature = "native"))]
+        PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
+        | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
+        | PyToTexts | PyToNungw | PyFree => return Err("the pylib module is not available in the web playground".to_string()),
 
         // math
         MathGcd => Value::Int(gcd(int(&args[0]), int(&args[1]))),

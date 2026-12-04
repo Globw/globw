@@ -2,6 +2,16 @@
 
 ## 0.1.8 — unreleased
 
+- **`pylib`: a way out to Python's libraries.** `import pylib`, then
+  `pylib.module("numpy")`, `pylib.call`, `pylib.method`, `pylib.eval` and the
+  `pylib.to_...` conversions. It loads the Python installed on the computer the
+  first time it is used (nothing of Python inside `gw`; about 0.1 s), with its
+  module search path, so a virtual environment's packages work. Globw values go
+  to Python as ints, floats, strings, lists, dicts, sets and, through NumPy,
+  `nungw` arrays with their shape; Python objects stay in Python as handles.
+  Python exceptions are catchable run-time errors, and a missing module says how
+  to install it. Every function needs `--allow-run`, since Python code is out of
+  reach of Globw's permissions.
 - **Faster interpreter**: without the JIT, the bytecode is rewritten before it
   runs (comparisons fused with their jumps, constants folded into operations,
   `if(n < 2) return n`, `return a + b` and `f(n - 1)` as single instructions,
