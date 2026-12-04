@@ -268,8 +268,9 @@ end procedure
 
 ### 6.5 Input and output
 ```
-input(a)          ' reads one line and converts it to the type of a
-input(a, b)       ' reads one line per variable
+input(a)                          ' reads one line and converts it to the type of a
+input(a, b)                       ' reads one line per variable
+input("How old are you? ", age)   ' asks first, on the same line, as Python's input
 output("Sum: ", s)
 ```
 - **`output`**:
@@ -278,6 +279,7 @@ output("Sum: ", s)
   - Booleans are printed as `true` / `false`.
   - Lists, arrays, matrices and dictionaries are printed as Python does: `[1, 2, 3]`, `['a', 'b']`, `[[1, 2], [3]]`, `{'Anna': 8, 'Luca': 6}`. Strings inside a collection are quoted; an array element with no value yet is printed `?`. `to_text(c)` gives the same text.
 - **`input`**:
+  - A **question** can come first, as in Python: `input("How old are you? ", age)` prints it without a newline, so the answer is typed on the same line, then reads into `age`. The question is any text that is not a variable (a literal, or an expression like `"Hi " + name + "? "`); `input(a, b)` still reads two variables. The answer is converted to the variable's declared type, unlike Python's `input`, which always gives text: `age as int` needs a whole number.
   - It can also read into an element: `input(grades[i])`.
   - For a `float` it accepts both `3.5` and `3,5`, but not `nan` or infinite values.
   - For a boolean it accepts `true` / `false` in any case.

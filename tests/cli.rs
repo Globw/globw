@@ -1609,3 +1609,30 @@ fn pylib_moves_nungw_arrays_through_numpy() {
     assert_eq!(code, 0, "{}", stderr);
     assert_eq!(stdout, "(2, 3) 21.0\n[3, 3] 3.0\n");
 }
+
+#[test]
+fn input_with_a_question_like_python() {
+    let dir = std::env::temp_dir().join("globw_input_question");
+    std::fs::create_dir_all(&dir).unwrap();
+    let prog = dir.join("q.gw");
+    std::fs::write(
+        &prog,
+        "variables:\n    name as string\n    age as int\ninput(\"Name? \", name)\ninput(\"Age, \" + name + \"? \", age)\noutput(age + 1)\n",
+    )
+    .unwrap();
+    // the question stays on the answer's line: no newline after it
+    let (code, stdout, stderr) = globw_stdin(&[prog.to_str().unwrap()], "Ada\n36\n");
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "Name? Age, Ada? 37\n");
+    // the answer must fit the variable's type
+    let (code, _, stderr) = globw_stdin(&[prog.to_str().unwrap()], "Ada\nthirty\n");
+    assert_eq!(code, 2);
+    assert!(stderr.contains("expected an int, read \"thirty\""), "{}", stderr);
+    // a question needs a variable after it, and must be text
+    let bad = dir.join("bad.gw");
+    std::fs::write(&bad, "variables:\n    a as int\ninput(\"only a question\")\ninput(5, a)\n").unwrap();
+    let (code, _, stderr) = globw(&[bad.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("input needs a variable after the question"), "{}", stderr);
+    assert!(stderr.contains("the question of input must be text"), "{}", stderr);
+}

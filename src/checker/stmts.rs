@@ -660,8 +660,30 @@ impl<'p> Checker<'p> {
                     self.report_structural(Error::new(pos, "input needs at least one variable"));
                     return None;
                 }
+                // input("question", x): a first argument that is text and not a variable is the
+                // question, printed on the same line as the answer (as in Python)
+                let mut rest = args;
+                let mut question = None;
+                if !matches!(args[0].kind, ExprKind::Var(_) | ExprKind::Index(..)) {
+                    let q = self.expr(&args[0]);
+                    if q.ty != Type::Base(BaseType::Str) && q.ty != Type::Unknown {
+                        self.report(
+                            Error::new(args[0].pos, "the question of input must be text")
+                                .with_hint("write it in quotes, then the variable: input(\"How old are you? \", age)"),
+                        );
+                    }
+                    if args.len() == 1 {
+                        self.report_structural(
+                            Error::new(pos, "input needs a variable after the question")
+                                .with_hint("the answer goes into a variable of the type you expect: input(\"How old are you? \", age)"),
+                        );
+                        return None;
+                    }
+                    question = Some(q);
+                    rest = &args[1..];
+                }
                 let mut targets = Vec::new();
-                for a in args {
+                for a in rest {
                     let target = match &a.kind {
                         ExprKind::Var(n) => Target { name: n.clone(), indices: vec![], rest: vec![], pos: a.pos },
                         ExprKind::Index(n, ix) => Target { name: n.clone(), indices: ix.clone(), rest: vec![], pos: a.pos },
@@ -695,7 +717,7 @@ impl<'p> Checker<'p> {
                     let ty = self.var(t.place).ty.unwrap_or(BaseType::Str);
                     targets.push((t, ty));
                 }
-                Some(TStmt::Input(targets))
+                Some(TStmt::Input(question, targets))
             }
             "append" | "remove" => {
                 if args.len() != 2 {

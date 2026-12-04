@@ -2,6 +2,10 @@
 
 ## 0.1.8 — unreleased
 
+- **`input` with a question**, as in Python: `input("How old are you? ", age)`
+  prints the question without a newline and reads the answer on the same line,
+  converted to the variable's declared type (an `int` variable needs a whole
+  number, a clear error otherwise). `input(a, b)` is unchanged.
 - **`pylib`: a way out to Python's libraries.** `import pylib`, then
   `pylib.module("numpy")`, `pylib.call`, `pylib.method`, `pylib.eval` and the
   `pylib.to_...` conversions. It loads the Python installed on the computer the

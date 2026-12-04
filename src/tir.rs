@@ -533,7 +533,8 @@ pub enum TStmt {
     /// a call through a function value, used as a statement (procedure value)
     CallVal(TExpr, Vec<TExpr>, Pos),
     Output(Vec<TExpr>),
-    Input(Vec<(TTarget, BaseType)>),
+    /// input(["question",] targets...): the question is printed without a newline first
+    Input(Option<TExpr>, Vec<(TTarget, BaseType)>),
     Append(TExpr, TExpr),
     Remove(TExpr, TExpr, Pos),
     Return(Option<TExpr>, Pos),

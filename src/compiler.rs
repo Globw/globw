@@ -722,7 +722,12 @@ impl<'a> FnCompiler<'a> {
                 }
                 self.emit(Op::PrintLn, Pos::default());
             }
-            TStmt::Input(targets) => {
+            TStmt::Input(question, targets) => {
+                if let Some(q) = question {
+                    let r = self.operand(q);
+                    self.emit(Op::Print(r), q.pos);
+                    self.next = mark;
+                }
                 for (t, ty) in targets {
                     match (t.place, t.indices.is_empty()) {
                         (Place::Local(r), true) => {
