@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::ast::*;
-use crate::builtins::is_builtin_module;
+use crate::builtins::{is_builtin_module, moved_module};
 use crate::checker::is_builtin_name;
 
 /// Alias target for a built-in module (one provided by the interpreter).
@@ -124,6 +124,17 @@ pub fn load(main: SourceFile, dir: &Path) -> (Vec<SourceFile>, Result<Program, V
                 }
             }
             let Some(path) = candidates.iter().find(|p| p.is_file()).cloned() else {
+                if let Some(new) = moved_module(&imp.module) {
+                    let e = Error::new(imp.pos, format!("module \"{}\" is no longer in the standard library", imp.module));
+                    let e = if new.is_empty() {
+                        e.with_hint("it was removed")
+                    } else if new.contains(" is now ") || new.contains(" was removed") {
+                        e.with_hint(new.to_string())
+                    } else {
+                        e.with_hint(format!("write instead: {}", new))
+                    };
+                    return (files, Err(vec![e]));
+                }
                 let e = Error::new(imp.pos, format!("module \"{}\" not found", imp.module)).with_hint(format!(
                     "put {} next to the program or in a \"libs\" folder, or install it with: gwget install {}",
                     file_name, imp.module

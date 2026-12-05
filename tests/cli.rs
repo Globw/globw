@@ -289,18 +289,20 @@ fn autodiff_gradients_and_training() {
 }
 
 #[test]
-fn unit_conversion_modules_work() {
+fn units_and_constants_convert_by_name() {
     let dir = std::env::temp_dir().join("globw_units_test");
     std::fs::create_dir_all(&dir).unwrap();
     let prog = dir.join("u.gw");
     std::fs::write(
         &prog,
-        "import furlong\nimport carat\nimport phi\noutput(furlong.si(1.0))\noutput(carat.inv(0.4))\noutput(phi.value())\n",
+        "import units\nimport constants\noutput(units.convert(1, \"furlong\", \"m\"))\noutput(units.convert(0.4, \"kg\", \"carat\"))\n\
+         output(units.convert(100, \"C\", \"F\"), \" \", units.convert(1, \"inch\", \"cm\"), \" \", units.kind(\"zolotnik\"))\n\
+         output(constants.value(\"golden ratio\"))\n",
     )
     .unwrap();
     let (code, stdout, stderr) = globw(&[prog.to_str().unwrap()]);
     assert_eq!(code, 0, "{}", stderr);
-    assert_eq!(stdout, "201.168\n2000.0\n1.618033988749895\n");
+    assert_eq!(stdout, "201.168\n2000.0\n212.0 2.54 mass\n1.618033988749895\n");
 }
 
 #[test]
@@ -576,11 +578,11 @@ fn builtin_module_clock_roundtrip() {
 fn builtin_modules_batch() {
     let dir = std::env::temp_dir().join("globw_batch_module_test");
     std::fs::create_dir_all(&dir).unwrap();
-    let src = "import math\nimport roman\nimport base\nimport str\nimport stats\nimport luhn\n\
+    let src = "import math\nimport numbers\nimport str\nimport stats\nimport valid\n\
                output(math.gcd(24, 36), \" \", math.factorial(5))\n\
-               output(roman.to(2024), \" \", base.to(255, 16))\n\
+               output(numbers.to_roman(2024), \" \", numbers.to_base(255, 16))\n\
                output(str.pad_left(\"7\", 3, \"0\"), \" \", stats.median([3.0, 1.0, 2.0]))\n\
-               output(luhn.valid(\"4539578763621486\"))\n";
+               output(valid.luhn(\"4539578763621486\"))\n";
     std::fs::write(dir.join("p.gw"), src).unwrap();
     let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
     assert_eq!((code, stdout.as_str()), (0, "12 120\nMMXXIV ff\n007 2.0\ntrue\n"), "{}", stderr);
@@ -590,9 +592,9 @@ fn builtin_modules_batch() {
 fn builtin_modules_big_batch() {
     let dir = std::env::temp_dir().join("globw_big_batch_test");
     std::fs::create_dir_all(&dir).unwrap();
-    let src = "import choose\nimport roman\nimport base32\nimport collatz\n\
-               output(choose.combinations(49, 6), \" \", roman.to(1994))\n\
-               output(base32.decode(base32.encode(\"hi\")), \" \", collatz.steps(27))\n";
+    let src = "import numbers\nimport encode\n\
+               output(numbers.combinations(49, 6), \" \", numbers.to_roman(1994))\n\
+               output(encode.from_base32(encode.base32(\"hi\")), \" \", numbers.collatz_steps(27))\n";
     std::fs::write(dir.join("p.gw"), src).unwrap();
     let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
     assert_eq!((code, stdout.as_str()), (0, "13983816 MCMXCIV\nhi 111\n"), "{}", stderr);
@@ -661,8 +663,8 @@ fn builtin_module_db_sqlite() {
 fn builtin_modules_batch_g() {
     let dir = std::env::temp_dir().join("globw_batch_g_test");
     std::fs::create_dir_all(&dir).unwrap();
-    let src = "import lucas\nimport soundex\nimport contrast\nimport primorial\n\
-               output(lucas.number(10), \" \", soundex.of(\"Robert\"), \" \", round_to(contrast.ratio(\"#000000\", \"#ffffff\"), 1), \" \", primorial.of(5))\n";
+    let src = "import numbers\nimport str\nimport color\n\
+               output(numbers.lucas(10), \" \", str.soundex(\"Robert\"), \" \", round_to(color.contrast(\"#000000\", \"#ffffff\"), 1), \" \", numbers.primorial(5))\n";
     std::fs::write(dir.join("p.gw"), src).unwrap();
     let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
     assert_eq!((code, stdout.as_str()), (0, "123 R163 21.0 2310\n"), "{}", stderr);
@@ -1704,4 +1706,31 @@ fn python_calls_take_values_by_name() {
     let (code, stdout, stderr) = globw(&["--allow-run", prog.to_str().unwrap()]);
     assert_eq!(code, 0, "{}", stderr);
     assert_eq!(stdout, "[3,1,2]\n[3, 2, 1]\n2.6\n");
+}
+
+#[test]
+fn old_standard_library_names_say_the_new_ones() {
+    let dir = std::env::temp_dir().join("globw_moved_names_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(dir.join("circle.gw"));
+    let run = |src: &str| {
+        std::fs::write(dir.join("p.gw"), src).unwrap();
+        globw(&[dir.join("p.gw").to_str().unwrap()])
+    };
+    let (code, _, stderr) = run("import zolotnik\n");
+    assert_ne!(code, 0);
+    assert!(stderr.contains("no longer in the standard library"), "{}", stderr);
+    assert!(stderr.contains("units.convert(x, \"zolotnik\", \"kilogram\")"), "{}", stderr);
+    let (_, _, stderr) = run("import circle\n");
+    assert!(stderr.contains("circle.circumference is now geom.circle_circumference"), "{}", stderr);
+    let (_, _, stderr) = run("import db\noutput(db.gain_to_db(2.0))\n");
+    assert!(stderr.contains("db.gain_to_db is now music.gain_to_db"), "{}", stderr);
+    let (_, _, stderr) = run("import units\noutput(units.convert(1, \"metre\", \"kg\"))\n");
+    assert!(stderr.contains("cannot be converted"), "{}", stderr);
+    let (_, _, stderr) = run("import units\noutput(units.convert(1, \"furlongz\", \"m\"))\n");
+    assert!(stderr.contains("did you mean furlong?"), "{}", stderr);
+    // a module file of the same name is still found first
+    std::fs::write(dir.join("circle.gw"), "function area(r as float) as float\n    return 3.0 * r * r\nend function\n").unwrap();
+    let (code, stdout, stderr) = run("import circle\noutput(circle.area(1.0))\n");
+    assert_eq!((code, stdout.as_str()), (0, "3.0\n"), "{}", stderr);
 }

@@ -658,77 +658,70 @@ import encode        ' base64
 - In a `data` **path**, object members are written `name` or `.name` and array positions `[n]`, **1-based**: `"users[1].name"`. An empty path `""` is the whole document. Asking for the wrong kind of value (e.g. `data.number` on text), a missing path or invalid JSON is a catchable run-time error. `data.to_json` fails on values that have no JSON form (functions, objects, matrices). (For now each `data.*` call parses the JSON again; a pre-parsed handle is planned.)
 - A `clock` **pattern** uses the usual date fields: `%Y` year, `%m` month, `%d` day, `%H` hour, `%M` minute, `%S` second (e.g. `"%Y-%m-%d %H:%M:%S"`). Timestamps are plain `int`s, so you can add or subtract seconds to do date arithmetic. An invalid pattern, or a text that does not match it, is a catchable run-time error.
 
-There are many more built-in modules, each imported the same way. Below, one row per module with its functions.
+There are more built-in modules, each imported the same way and each about one subject. Below, one row per module with its functions; their names read for themselves.
 
-| Module | Functions | Purpose |
+| Module | Purpose | Functions |
 |---|---|---|
-| `shell` | `run(cmd)` | run a system command, return its output (its failure is a catchable error) |
-| `math` | `gcd(a,b)`, `lcm(a,b)`, `factorial(n)`, `is_prime(n)`, `sign(x)`, `hypot(a,b)`, `clamp(x,lo,hi)`, `cbrt(x)` | extra maths |
-| `bits` | `and`, `or`, `xor`, `not`, `left(n,by)`, `right(n,by)`, `ones(n)` | bitwise operations on ints |
-| `base` | `to(n, base)`, `from(text, base)` | whole numbers in any base from 2 to 36 |
-| `roman` | `to(n)`, `from(text)` | Roman numerals (1–3999) |
-| `temp` | `c_to_f`, `f_to_c`, `c_to_k`, `k_to_c` | temperature conversions |
-| `angle` | `to_radians`, `to_degrees`, `normalize` | angles (degrees) |
-| `percent` | `of(p, x)`, `change(from, to)` | percentages |
-| `geom` | `circle_area(r)`, `rect_area(w,h)`, `triangle_area(b,h)`, `sphere_volume(r)`, `cube_volume(s)` | areas and volumes |
-| `length` | `meters_to_feet`, `feet_to_meters`, `km_to_miles`, `miles_to_km` | length conversions |
-| `weight` | `kg_to_lb`, `lb_to_kg` | weight conversions |
-| `size` | `human(bytes)` | a byte count as `"1.5 MB"` |
-| `duration` | `human(seconds)` | a number of seconds as `"1h 2m 5s"` |
-| `geo` | `distance(lat1,lon1,lat2,lon2)` | distance in km between two coordinates |
-| `tax` | `add(amount, rate)`, `remove(amount, rate)` | add or remove a percentage tax |
-| `compass` | `direction(degrees)` | a bearing as `"N"`, `"NE"`, … |
-| `ordinal` | `of(n)` | `1` → `"1st"` |
-| `fib` | `at(n)` | the nth Fibonacci number |
-| `prime` | `next(n)`, `nth(n)` | the next prime after `n`, or the nth prime |
-| `str` | `repeat(s,n)`, `reverse(s)`, `pad_left(s,w,fill)`, `pad_right(s,w,fill)`, `center(s,w,fill)` | more string tools |
-| `hex` | `encode(s)`, `decode(s)` | text to/from hexadecimal |
-| `url` | `encode(s)`, `decode(s)` | percent-encoding for URLs |
-| `case` | `title(s)`, `snake(s)`, `camel(s)`, `kebab(s)` | naming styles |
-| `slug` | `make(s)` | a URL-friendly slug |
-| `ascii` | `is_digit(s)`, `is_alpha(s)`, `is_space(s)`, `is_upper(s)`, `is_lower(s)` | character-class checks of a whole string |
-| `morse` | `encode(s)`, `decode(s)` | Morse code |
-| `caesar` | `encode(s, shift)`, `decode(s, shift)` | Caesar cipher |
-| `rot13` | `apply(s)` | ROT13 |
-| `leet` | `encode(s)` | leetspeak |
-| `nato` | `encode(s)` | the NATO phonetic alphabet |
-| `color` | `hex(r,g,b)`, `gray(level)`, `invert(color)` | `#rrggbb` colors |
-| `valid` | `email(s)`, `integer(s)`, `number(s)` | simple format checks |
-| `luhn` | `valid(s)` | the Luhn checksum (card numbers) |
-| `isbn` | `valid(s)` | an ISBN-10 or ISBN-13 check digit |
-| `uuid` | `make()` | a random UUID (v4) |
-| `crc` | `value(s)` | the CRC-32 checksum of the text |
-| `encode` | `base64(s)`, `from_base64(s)` | Base64 |
-| `env` | `get(name)`, `has(name)`, `set(name, value)` | environment variables |
-| `path` | `join(a,b)`, `name(p)`, `stem(p)`, `extension(p)`, `parent(p)`, `is_absolute(p)` | file-path parts (text only) |
-| `os` | `name()`, `arch()`, `family()` | the operating system |
-| `dir` | `list(path)`, `make(path)`, `current()`, `exists(path)` | folders |
-| `file` | `size(p)`, `copy(from,to)`, `rename(from,to)`, `modified(p)`, `delete(p)` | file operations |
-| `tmp` | `path()` | the system temporary folder |
-| `args` | `count()`, `get(n)` | the arguments the program was started with |
-| `csv` | `fields(line)`, `line(list)` | one CSV line to or from a list of strings |
-| `stats` | `mean(list)`, `median(list)`, `stdev(list)` | statistics of a list of numbers |
+| `shell` | run a system command and get its output (its failure is a catchable error) | `run` |
+| `env` | environment variables | `get`, `has`, `set` |
+| `path` | parts of a file path (text only) | `join`, `name`, `stem`, `extension`, `parent`, `is_absolute` |
+| `os` | the operating system | `name`, `arch`, `family` |
+| `dir` | folders | `list`, `make`, `current`, `exists` |
+| `file` | file operations | `size`, `copy`, `rename`, `modified`, `delete` |
+| `tmp` | the system temporary folder | `path` |
+| `args` | the arguments the program was started with | `count`, `get` |
+| `csv` | one CSV line to or from a list of strings | `fields`, `line` |
+| `math` | more maths: number functions, rounding, hyperbolic and other trigonometry, interpolation, activation and special functions (angles in degrees) | `gcd`, `lcm`, `factorial`, `is_prime`, `sign`, `hypot`, `clamp`, `cbrt`, `radians`, `degrees`, `normalize_angle`, `percent_of`, `percent_change`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `log2`, `log10`, `ln`, `sec`, `csc`, `cot`, `mod_pow`, `lerp`, `map_range`, `round_up`, `round_down`, `round_half_up`, `round_to_multiple`, `complex_abs`, `complex_arg`, `in_range`, `square_root`, `nth_root`, `compare`, `clamp_int`, `square`, `cube`, `isqrt`, `cycle_index`, `discriminant`, `quadratic_root1`, `quadratic_root2`, `wrap`, `smoothstep`, `step`, `sinc`, `sigmoid`, `relu`, `softsign`, `gauss`, `erf`, `gamma`, `wrap_int`, `floor_div`, `hypot3`, `fraction_part`, `whole_part`, `reciprocal`, `log1p`, `expm1`, `approx_equal`, `proportion`, `round_bankers`, `clamp01`, `cerp`, `gcd3`, `lcm3`, `haversin`, `versin`, `coversin`, `exsec`, `excosec`, `chord`, `stirling`, `logit`, `softplus`, `gudermannian` |
+| `numbers` | whole numbers: primes, sequences, digits, bases and Roman numerals, number theory | `to_base`, `from_base`, `to_roman`, `from_roman`, `ordinal`, `fibonacci`, `next_prime`, `nth_prime`, `combinations`, `permutations`, `triangular`, `square_number`, `cube_number`, `catalan`, `tetrahedral`, `is_even`, `is_odd`, `divisible`, `digit_sum`, `digit_count`, `reverse_digits`, `collatz_steps`, `is_perfect`, `is_armstrong`, `is_palindrome`, `scientific`, `fraction_to_decimal`, `simplify_fraction`, `divisor_count`, `divisor_sum`, `totient`, `digital_root`, `harmonic`, `geometric_sum`, `arithmetic_sum`, `abbreviate`, `collatz_peak`, `is_happy`, `is_abundant`, `is_deficient`, `polygonal`, `pronic`, `pentagonal`, `hexagonal`, `star`, `lucas`, `tribonacci`, `padovan`, `primorial`, `prime_count`, `prev_prime`, `coprime`, `amicable` |
+| `bits` | bitwise operations on ints, bytes and nibbles, and logic on bools | `and`, `or`, `xor`, `not`, `left`, `right`, `ones`, `bool_xor`, `implies`, `nand`, `nor`, `high_nibble`, `low_nibble`, `high_byte`, `low_byte`, `swap16`, `swap32`, `next_pow2`, `is_pow2`, `align_up`, `align_down`, `gray`, `from_gray`, `reverse` |
+| `geom` | areas, perimeters, surfaces and volumes of shapes | `circle_area`, `rect_area`, `triangle_area`, `sphere_volume`, `cube_volume`, `slope`, `hypotenuse`, `triangle_heron`, `is_right_triangle`, `circle_circumference`, `circle_diameter`, `rect_perimeter`, `rect_diagonal`, `sphere_surface`, `cylinder_volume`, `cylinder_surface`, `cone_volume`, `cone_surface`, `trapezoid_area`, `ellipse_area`, `ellipse_perimeter`, `pentagon_area`, `hexagon_area`, `polygon_angle`, `polygon_area`, `pyramid_volume`, `prism_volume`, `torus_volume`, `cuboid_volume`, `cuboid_surface`, `annulus_area`, `ppi`, `aspect_ratio`, `tetrahedron_volume`, `tetrahedron_surface`, `octahedron_volume`, `parallelogram_area`, `rhombus_area`, `sector_area`, `sector_arc`, `ellipsoid_volume`, `ngon_perimeter`, `ngon_apothem`, `frustum_volume`, `incline_degrees`, `incline_percent` |
+| `vec` | 2D and 3D vectors and points, polar coordinates, rotation | `length`, `dot`, `angle`, `length3`, `dot3`, `distance`, `manhattan`, `distance3`, `midpoint`, `polar_to_x`, `polar_to_y`, `polar_to_r`, `polar_to_angle`, `rotate_x`, `rotate_y` |
+| `geo` | coordinates on the Earth and web-map tiles | `distance`, `compass`, `bearing`, `mercator_y`, `tile_x`, `tile_y` |
+| `units` | convert between units of measure (see below) | `convert`, `kind`, `list` |
+| `constants` | named mathematical and physical constants (see below) | `value`, `list` |
+| `str` | more text tools: case styles, padding, checks, counting, distances between texts | `human_size`, `repeat`, `reverse`, `pad_left`, `pad_right`, `center`, `title`, `snake`, `camel`, `kebab`, `slug`, `is_digit`, `is_alpha`, `is_space`, `is_upper`, `is_lower`, `is_palindrome`, `count_words`, `count_lines`, `count_chars`, `count_vowels`, `truncate`, `truncate_words`, `indent`, `strip_prefix`, `strip_suffix`, `mask`, `mask_middle`, `initials`, `acronym`, `reverse_words`, `first_word`, `last_word`, `normalize_spaces`, `is_anagram`, `quote`, `wrap`, `yes_no`, `capitalize`, `swap_case`, `count_consonants`, `rotate_left`, `rotate_right`, `zfill`, `remove_spaces`, `digits_only`, `letters_only`, `remove_vowels`, `constant_case`, `dot_case`, `path_case`, `sentence_case`, `dedup`, `expand_tabs`, `hamming`, `levenshtein`, `soundex`, `syllables`, `average_word`, `reading_minutes`, `plural` |
+| `encode` | encodings and simple ciphers: Base64, Base32, hex, URL, HTML, Morse, NATO, Caesar, Vigenère, ROT13, run-length | `base64`, `from_base64`, `hex`, `from_hex`, `url`, `from_url`, `morse`, `from_morse`, `caesar`, `from_caesar`, `rot13`, `nato`, `atbash`, `vigenere`, `from_vigenere`, `rot47`, `binary`, `from_binary`, `base32`, `from_base32`, `html`, `from_html`, `rle`, `from_rle`, `rot5`, `a1z26`, `from_a1z26` |
+| `hash` | digests and checksums of a text | `sha256`, `sha512`, `crc32`, `fnv`, `djb2`, `sdbm`, `adler32` |
+| `valid` | format checks | `email`, `integer`, `number`, `luhn`, `isbn`, `ipv4`, `mac`, `hex_color`, `url`, `ean_check_digit`, `card_type` |
+| `pick` | randomness and ids: dice, coins, choices from a list, tokens, passwords, UUIDs | `uuid`, `dice`, `dice_many`, `coin`, `between`, `chance`, `token`, `password`, `nanoid`, `otp`, `lorem`, `shuffle`, `choice`, `sample` |
+| `color` | `#rrggbb` colors | `hex`, `gray`, `invert`, `random`, `luminance`, `contrast` |
+| `stats` | statistics and probability | `mean`, `median`, `stdev`, `letter_grade`, `mean2`, `geometric_mean2`, `harmonic_mean2`, `gpa`, `curve`, `zscore`, `normalize`, `prob_and`, `prob_or`, `prob_not`, `odds_to_prob`, `prob_to_odds`, `binomial_pmf`, `poisson_pmf`, `normal_cdf`, `normal_pdf`, `coefficient_variation`, `standard_error`, `margin_error` |
+| `finance` | money: interest, loans, taxes, discounts, margins, ratios | `add_tax`, `remove_tax`, `simple_interest`, `compound_interest`, `loan_payment`, `tip`, `tip_total`, `discount`, `discount_saved`, `roi`, `format`, `savings`, `depreciation`, `to_cents`, `from_cents`, `markup_price`, `markup_margin`, `monthly_rate`, `annual_rate`, `growth`, `rule72`, `annuity`, `breakeven`, `profit`, `profit_margin`, `commission`, `weekly_wage`, `overtime_wage`, `inflation_adjust`, `split_bill`, `cagr`, `pv`, `fv`, `effective_rate`, `real_return`, `debt_ratio`, `current_ratio`, `roe`, `eps`, `pe_ratio` |
+| `health` | body measures and exercise | `bmi`, `bmi_category`, `max_heart_rate`, `heart_zone`, `bmr_men`, `bmr_women`, `glucose_mmol`, `glucose_mgdl`, `ideal_weight`, `tdee`, `daily_water`, `dosage`, `bsa`, `waist_hip`, `target_hr`, `calories_walking`, `calories_running`, `vo2max` |
+| `physics` | mechanics, waves, optics, gravity and space | `force`, `kinetic`, `momentum`, `wave_frequency`, `wavelength`, `wave_period`, `gravity_on`, `speed`, `travel_time`, `travel_distance`, `quake_energy`, `final_velocity`, `kinematic_distance`, `projectile_range`, `projectile_max_height`, `projectile_flight_time`, `pendulum_period`, `spring_period`, `spring_force`, `lens_focal`, `lens_diopter`, `buoyancy`, `specific_gravity`, `heat_energy`, `efficiency`, `work`, `moment`, `impulse`, `doppler`, `escape_velocity`, `orbit_period`, `redshift`, `lorentz`, `half_life`, `decay`, `g_force`, `gear_ratio`, `fall_velocity`, `fall_distance`, `gravity_force`, `schwarzschild`, `orbital_velocity`, `surface_gravity`, `magnification`, `focal_from_radius`, `optical_power`, `snell`, `energy_mass`, `photon_energy`, `de_broglie`, `coulomb`, `angular_frequency`, `period`, `frequency`, `light_time`, `sound_distance`, `sound_time` |
+| `elec` | electricity and circuits | `voltage`, `current`, `resistance`, `resistors_series`, `resistors_parallel`, `capacitors_series`, `capacitors_parallel`, `range`, `solar_watts`, `battery_runtime`, `led_resistor`, `power`, `energy`, `capacitor_charge`, `inductor_energy`, `rc_time`, `reactance_c`, `reactance_l`, `resonance` |
+| `chem` | chemistry | `ph`, `concentration_from_ph`, `molarity`, `moles`, `mass`, `dilution`, `poh`, `percent_yield`, `gas_pressure`, `density`, `atoms`, `moles_from_atoms` |
+| `music` | notes, tempo and decibels | `gain_to_db`, `db_to_gain`, `bpm_to_ms`, `ms_to_bpm`, `add_decibels`, `note_frequency`, `cents`, `semitones_between`, `transpose`, `bpm_to_hz`, `hz_to_bpm`, `cents_to_ratio`, `ratio_to_cents` |
+| `weather` | weather indexes | `wind_chill`, `heat_index`, `dew_point`, `beaufort`, `emissions`, `humidex` |
+| `ease` | easing curves for animation, `t` from 0 to 1 (Robert Penner's: `in`, `out` and `in_out` of `quad`, `cubic`, `quart`, `quint`, `sine`, `expo`, `circ`, `back`, `elastic`, `bounce`) | (30 curves) |
 
 Most of these are plain functions whose errors (a bad number, a missing file, a value of the wrong kind) are catchable with `try`/`catch`. `shell`, `env.set`, `dir.make`, `file.copy`/`rename`/`delete` change the computer or the environment, by design: Globw does not forbid a capability just because it is powerful.
 
-**And many more.** Globw ships a large standard library; the modules below round it out (import each with `import <name>`; the function names follow the same `module.function(...)` shape and read for themselves). Grouped by theme:
+**Units of measure (`units`).** One function converts between any two units of the same kind:
 
-- **Unit conversions:** `area`, `volume`, `speed`, `pressure`, `energy`, `power`, `fuel`, `force`, `torque`, `datarate`, `frequency`, `cooking`, `nautical`, `astro`, `stone`, `density`, `db`, `tempo`, `grad`, `timeof`, `pace`.
-- **Maths:** `hyper`, `ahyper`, `logs`, `trigx`, `choose`, `seq`, `modular`, `lerp`, `rounding`, `vec2`, `vec3`, `complex`, `parity`, `divisible`, `digits`, `collatz`, `perfect`, `armstrong`, `palindrome`, `range`, `point`, `point3`, `slope`, `root`, `pow`, `isqrt`, `factor`, `totient`, `compare`, `clampint`, `cycle`, `digitroot`, `midpoint`.
-- **Text:** `count`, `truncate`, `indent`, `strip`, `mask`, `initials`, `acronym`, `pig`, `atbash`, `vigenere`, `rot47`, `bin`, `base32`, `html`, `shout`, `words`, `unicode`, `normalize`, `anagram`, `fizzbuzz`, `quote`, `rle`, `wrap`, `spongebob`, `clap`, `caps`, `swapcase`, `consonants`.
-- **Science & geometry:** `bmi`, `ohm`, `physics`, `wave`, `gravity`, `bearing`, `triangle`, `circle`, `rectangle`, `sphere`, `cylinder`, `cone`, `trapezoid`, `ellipse`, `pentagon`, `hexagon`, `polygon`, `pyramid`, `prism`, `torus`, `cuboid`, `annulus`, `quadratic`, `motion`, `wind`, `heat`, `dewpoint`, `bmr`, `heartrate`.
-- **Finance:** `interest`, `loan`, `tip`, `discount`, `roi`, `money`, `savings`, `depreciation`, `cents`, `markup`, `apr`.
-- **Dates:** `weekday`, `month`, `leap`, `age`, `zodiac`, `season`.
-- **Hashes & checks:** `fnv`, `djb2`, `sdbm`, `adler`, `ipv4`, `mac`, `hexcolor`, `weburl`, `grade`, `logic`, `yesno`, `scientific`, `fraction`.
-- **Randomness & ids:** `dice`, `coin`, `pick`, `token`, `password`, `nanoid`, `otp`, `lorem`, `randcolor`.
-- **Collections:** `counter` — `counter.items(list)`, `counter.chars(s)`, `counter.words(s)` tally into a dictionary (like Python's `Counter`).
+```
+import units
+output(units.convert(5, "mile", "km"))        ' 8.04672
+output(units.convert(100, "C", "F"))          ' 212.0
+output(units.convert(5, "min/km", "km/h"))    ' 12.0 (a running pace)
+```
+
+- About 550 units of 32 kinds: length, mass, volume, area, time, speed, temperature, pressure, energy, power, force, data, data rate, angle, frequency, fuel economy, density, flow, torque, acceleration, charge, illuminance, radioactivity, doses, viscosity, magnetic field and more, historical and regional units included (`furlong`, `cubit`, `zolotnik`, `shaku`, `amphora_roman`).
+- A name is found whatever its case, spaces, `_` or `-`; `meter` and `liter` are read as `metre` and `litre`, and a plural `s` is understood (`"Square Feet"` is `squarefoot`). Common short names work too: `m`, `km`, `cm`, `mm`, `in`, `ft`, `mi`, `kg`, `g`, `lb`, `oz`, `l`, `ml`, `gal`, `s`, `min`, `h`, `km/h`, `mph`, `C`, `F`, `K`, `kWh`, `hp`, `psi`, `bar`, `MB`, `GiB`, `Mbps`, `deg`, `rad`, `Hz`, `mpg`, `l/100km` and more.
+- Written as text in the program, the names are checked **before it runs**: an unknown unit (with the closest name: `did you mean furlong?`) or two units of different kinds (`"metre" is a unit of length and "kilogram" a unit of mass`) is an error at its place. Names computed while the program runs are checked then, as a catchable error.
+- The result has 12 significant digits, as precise as the factors: `units.convert(1, "inch", "cm")` is `2.54`.
+- `units.kind(name)` is the kind of a unit (`"mass"`); `units.list(kind)` lists the units of a kind, or all of them for `""`.
+
+**Constants (`constants`).** `constants.value(name)` is a named constant, found the same way as a unit: mathematical ones (`pi`, `e`, `tau`, `golden_ratio`, `sqrt2`, `ln2`, `euler_gamma`, `catalan`, `apery`, `feigenbaum_delta`, …), physical ones in SI units (`speed_of_light`, `planck`, `boltzmann`, `avogadro`, `gravitational`, `elementary_charge`, `electron_mass`, `standard_gravity`, `speed_of_sound`, …) and the surface gravity of the planets and moons (`gravity_moon`, `gravity_mars`, …). `constants.list()` gives every name.
+
+**Collections, charts, tables, iterators.**
+
+- `counter` — `counter.items(list)`, `counter.chars(s)`, `counter.words(s)` tally into a dictionary (like Python's `Counter`).
 - **Charts:** `chart` — `chart.line(list, path)`, `chart.bars(list, path)`, `chart.scatter(xs, ys, path)` write an SVG plot to a file (like matplotlib's `savefig`). Paths use `/` (a Globw string cannot hold a lone `\`).
 - **Tables (CSV, light pandas):** `table` — `table.headers(csv)`, `table.column(csv, name)`, `table.numbers(csv, name)`, `table.rows(csv)`, `table.mean(csv, name)`, `table.sum(csv, name)`. The first CSV line is the header.
 - **Iterators (like itertools, over a string's characters):** `iter` — `iter.combinations(s, k)`, `iter.permutations(s, k)`, `iter.product(a, b)` return a `list of string`.
 - **Random over lists:** `pick.shuffle(list)` (in place), `pick.choice(list)` (one element), `pick.sample(list, k)` (a new list of k distinct elements).
 - **Timestamp maths:** `clock.add(stamp, seconds)`, `clock.diff(a, b)`.
-
-And a further 150 small modules (one function family each), among them: more unit conversions (`acceleration`, `lux`, `radiation`, `turn`, `flow`, `typography`, `oven`, `glucose`); activation and special functions (`sigmoid`, `relu`, `softsign`, `gauss`, `erf`, `gammaf`, `sinc`, `smoothstep`); string tools (`nospaces`, `digitsonly`, `disemvowel`, `screaming`, `dotcase`, `pathcase`, `sentencecase`, `dedup`, `rotstr`, `zfill`, `soundex`, `hamming`, `levenshtein`, `syllables`); physics (`kinematics`, `projectile`, `pendulum`, `spring`, `lens`, `resistors`, `capacitors`, `doppler`, `escape`, `orbit`, `lorentz`, `freefall`, `gforce`); finance (`annuity`, `breakeven`, `profit`, `commission`, `wage`, `inflation`, `rule72`, `splitbill`); health (`idealweight`, `tdee`, `water`, `dosage`); geometry (`tetrahedron`, `octahedron`, `parallelogram`, `rhombus`, `sector`, `ellipsoid`, `ngon`, `frustum`); number theory and sequences (`lucas`, `tribonacci`, `padovan`, `pentagonal`, `hexagonal`, `star`, `pronic`, `polygonal`, `primorial`, `primecount`, `prevprime`, `coprime`, `amicable`, `happy`, `aliquot`, `collatzmax`); bits (`nibble`, `byteops`, `endian`, `nextpow2`, `ispow2`, `align`, `graycode`, `revbits`); and checks/formatting (`approx`, `bankers`, `plural`, `abbreviate`, `gpa`, `zscore`, `ean`, `cardtype`, `a1z26`, `luminance`, `contrast`, `note`, `prob`, `odds`, `ph`, `humidex`, `sound`). Each follows the same `module.function(...)` shape.
 
 **The array engine (`nungw`).** For heavy number crunching, `nungw of float` is a
 first-class type: an N-dimensional array of floats kept in contiguous memory and
@@ -1132,15 +1125,6 @@ window: collisions `aabb`, `hit_circle`, `point_in`, `overlap`; input `axis(negK
 and drawing `sprite(x,y,w,h,color)` and `tile(x,y,size,color)`. A paddle-and-ball game
 fits in ~25 lines, in one binary with no dependencies.
 
-**1000 built-in modules.** A large family of single-purpose modules covers unit
-conversions and named constants. Each conversion module has `module.si(x)` (to the
-quantity's SI base) and `module.inv(x)` (back) — e.g. `furlong.si(1)` = 201.168 m,
-`carat.inv(0.4)` = 2000 carats — across length, mass, volume, area, time, speed,
-pressure, energy, power, force, data, angle, frequency, charge, density, flow, torque,
-acceleration, radioactivity and more, including historical and regional units. Each
-constant module has `module.value()` — e.g. `phi.value()`, `speedoflight_const.value()`,
-`avogadro_const.value()`.
-
 **Constant folding.** A sub-expression made only of number literals and `+`, `-`, `*`
 is computed once at compile time, so `(5 + 2) * (5 - 4)` becomes the literal `7` and
 costs nothing at run time — even inside a loop. Integer overflow is still reported at
@@ -1158,36 +1142,6 @@ variable (a minimal package path, OS path separator). Built-in modules need no f
 into a `libs/` folder in the current directory, so `import` can then find it — a minimal
 way to share modules. The module name comes from the file name in the URL
 (`https://.../shapes.gw` → `import shapes`).
-
-**More built-in functions (batch H, 150 functions).**
-
-- `ease` — Robert Penner easing curves for animation, `t` in 0..1:
-  `in_quad`/`out_quad`/`in_out_quad` and the same `in`/`out`/`in_out` trio for
-  `cubic`, `quart`, `quint`, `sine`, `expo`, `circ`, `back`, `elastic`, `bounce` (30).
-- `trig2` — `haversin`, `versin`, `coversin`, `exsec`, `excosec`, `chord` (angle in degrees).
-- `special` — `stirling(n)`, `logit(p)`, `softplus(x)`, `gudermannian(x)`.
-- `polar` — `to_x(r,angle)`, `to_y(r,angle)`, `to_r(x,y)`, `to_angle(x,y)` (degrees).
-- `transform` — `rotate_x(x,y,deg)`, `rotate_y(x,y,deg)` (rotate a point about the origin).
-- `temp2` — Rankine and Réaumur conversions (`c_to_rankine`, `rankine_to_c`, `f_to_rankine`, `rankine_to_f`, `c_to_reaumur`, `reaumur_to_c`).
-- `storage` — binary size steps: `bytes_to_kb`, `kb_to_mb`, `mb_to_gb`, `gb_to_tb`, `tb_to_pb`, `bits_to_bytes`.
-- `area2` — `acres_to_hectares`, `hectares_to_acres`, `sqkm_to_sqmi`, `sqmi_to_sqkm`.
-- `kitchen` — `tsp_to_tbsp`, `tbsp_to_cup`, `cup_to_floz`, `floz_to_ml`, `ml_to_floz`, `oz_to_grams`, `grams_to_oz`, `lb_to_oz`.
-- `chem` — `molarity`, `moles`, `mass`, `dilution`, `poh`, `percent_yield`, `gas_pressure`, `density`, `atoms`, `moles_from_atoms`.
-- `elec` — `power`, `energy`, `capacitor_charge`, `inductor_energy`, `rc_time`, `reactance_c`, `reactance_l`, `resonance`.
-- `finance2` — `cagr`, `pv`, `fv`, `effective_rate`, `real_return`, `debt_ratio`, `current_ratio`, `roe`, `eps`, `pe_ratio`.
-- `health2` — `bsa`, `waist_hip`, `target_hr`, `calories_walking`, `calories_running`, `vo2max`.
-- `music` — `semitones_between`, `transpose`, `bpm_to_hz`, `hz_to_bpm`, `cents_to_ratio`, `ratio_to_cents`.
-- `space` — `gravity_force`, `schwarzschild`, `orbital_velocity`, `surface_gravity`.
-- `optics` — `magnification`, `focal_from_radius`, `power`, `snell`.
-- `prob2` — `binomial_pmf`, `poisson_pmf`, `normal_cdf`, `normal_pdf`.
-- `rpg` — `damage`, `xp_for_level`, `level_from_xp`, `crit`, `hit_chance`.
-- `physics2` — `energy_mass`, `photon_energy`, `de_broglie`, `coulomb`.
-- `stats2` — `coefficient_variation`, `standard_error`, `margin_error`.
-- `map` — `mercator_y`, `tile_x`, `tile_y` (web-map tile coordinates).
-- `date2` — `day_of_year`, `weekday_num` (Zeller, 0 = Saturday), `days_in_year`.
-- `wave2` — `angular`, `period`, `frequency`.
-- `light` — `speed`, `time_to_travel`, `distance_in_lightyears`, `years_to_km`.
-- `sound2` — `speed`, `distance_from_delay`, `time_for_distance`.
 
 ### 6.13 Classes
 

@@ -54,7 +54,8 @@ gw hello.gw
 - **Batteries included** — whole libraries inside the language, no installs:
   GUI, 2D games and physics, audio/DSP, dataframes, autodiff, symbolic math,
   HTTP + a web server, an SQLite database, concurrency, a hosted/local AI
-  client, and 1000+ unit conversions.
+  client, and conversions between 550 units of measure with one function
+  (`units.convert(5, "mile", "km")`).
 - **Fast, and faster when you ask** — a register bytecode VM that is ahead of
   Java's bytecode interpreter (`-Xint`) on 6 of 8 plain-code tests, and `import jit`
   for the programs that need speed: hot code becomes machine code, level with C++

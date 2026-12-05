@@ -2,6 +2,20 @@
 
 ## 0.1.8 — unreleased
 
+- **The standard library put in order: from 1012 modules to 59.** The small
+  modules with one or two functions each are gathered by subject: `math`,
+  `numbers`, `geom`, `vec`, `str`, `encode`, `hash`, `valid`, `pick`,
+  `physics`, `elec`, `chem`, `finance`, `health`, `stats`, `clock`, `bits`,
+  `color`, `music`, `weather` (e.g. `circle.circumference(r)` is now
+  `geom.circle_circumference(r)`, `roman.to(n)` is `numbers.to_roman(n)`).
+  The joke modules (`spongebob`, `clap`, `pig`, `shout`, `fizzbuzz`, `leet`,
+  `zodiac`) are gone. **This changes names**: an old module or function is an
+  error that says what to write now.
+- **`units.convert(x, from, to)`** replaces the 615 one-unit modules
+  (`furlong.si`, `zolotnik.inv`, `temp.c_to_f`, …): about 550 units of 32
+  kinds, by name or short name (`"mile"`, `"km"`, `"C"`, `"l/100km"`), checked
+  before running; `units.kind`, `units.list`. **`constants.value(name)`**
+  replaces the constant modules (`phi.value()` is `constants.value("golden_ratio")`).
 - **One `random`** for ints and floats: `random(1, 6)` is an int from 1 to 6,
   `random(0, 2.5)` a float from 0 to 2.5, `random()` a float from 0 to 1.
   `random_float()` still works.

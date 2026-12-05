@@ -196,6 +196,7 @@ impl<'p> Checker<'p> {
         let types: Vec<Type> = targs.iter().map(|t| t.ty).collect();
         match b.check(&types) {
             Ok(checked) => {
+                self.check_unit_names(b, args);
                 let out = targs.into_iter().zip(checked.convert).map(|(t, c)| convert(t, c)).collect();
                 TExpr { kind: TExprKind::Builtin(b, out), ty: checked.ret, pos }
             }
@@ -451,8 +452,38 @@ impl<'p> Checker<'p> {
         TExpr { kind: TExprKind::Hof { op, list: Box::new(list), func: Box::new(func), init }, ty: result, pos }
     }
 
+    /// A unit or constant name written as text is checked before the program runs.
+    fn check_unit_names(&mut self, b: Builtin, args: &[Expr]) {
+        use crate::library::units;
+        let lit = |i: usize| match args.get(i).map(|a| &a.kind) {
+            Some(ExprKind::Str(s)) => Some(s.as_str()),
+            _ => None,
+        };
+        let result = match b {
+            Builtin::UnitsConvert => match (lit(1), lit(2)) {
+                (Some(from), Some(to)) => units::compatible(from, to).map_err(|e| (if units::unit(from).is_err() { 1 } else { 2 }, e)),
+                (Some(from), None) => units::unit(from).map(|_| ()).map_err(|e| (1, e)),
+                (None, Some(to)) => units::unit(to).map(|_| ()).map_err(|e| (2, e)),
+                _ => Ok(()),
+            },
+            Builtin::UnitsKind => lit(0).map_or(Ok(()), |n| units::unit(n).map(|_| ()).map_err(|e| (0, e))),
+            Builtin::ConstantsValue => lit(0).map_or(Ok(()), |n| units::constant(n).map(|_| ()).map_err(|e| (0, e))),
+            _ => Ok(()),
+        };
+        if let Err((i, e)) = result {
+            self.report(Error::new(args[i].pos, format!("{}: {}", b.name(), e)));
+        }
+    }
+
     pub(crate) fn unknown_function(&self, name: &str, pos: Pos) -> Error {
         let e = Error::new(pos, format!("function \"{}\" does not exist", name));
+        if let Some(new) = crate::builtins::moved_function(name) {
+            return if new.is_empty() {
+                e.with_hint(format!("{} was removed from the standard library", name))
+            } else {
+                e.with_hint(format!("{} is now {}", name, new))
+            };
+        }
         if let Some(k) = miscased_statement_keyword(name) {
             return e.with_hint(format!("keywords are written in lowercase: write {}", k));
         }
