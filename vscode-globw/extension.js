@@ -1,6 +1,9 @@
 // VS Code support for Globw: run button / F5, debugger (gw --dap), errors underlined on open and save
 // (via `gw --check --json`), and completion + hover for the builtins (from
 // `gw --builtins`).
+//
+// In Restricted Mode (a folder not trusted yet) .gw files are recognized and colored, but
+// nothing runs gw: running, checking, formatting and the rest start when the folder is trusted.
 
 const vscode = require('vscode');
 const fs = require('fs');
@@ -21,6 +24,11 @@ const KEYWORDS = [
 
 // Map of builtin name -> signature string, loaded once from `gw --builtins`.
 let catalogue = new Map();
+
+/** Whether gw may be started: never in a folder that is not trusted. */
+function trusted() {
+    return vscode.workspace.isTrusted;
+}
 
 function globwPath() {
     const configured = vscode.workspace.getConfiguration('globw').get('path');
@@ -104,6 +112,10 @@ function check(doc, diagnostics) {
 async function run() {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.languageId !== 'globw') return;
+    if (!trusted()) {
+        vscode.window.showWarningMessage('Globw: this folder is in Restricted Mode. Trust it to run the program.');
+        return;
+    }
     const doc = editor.document;
     if (doc.isUntitled) {
         vscode.window.showWarningMessage('Globw: save the file as .gw before running it.');
@@ -129,6 +141,10 @@ async function run() {
 async function debug() {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.languageId !== 'globw') return;
+    if (!trusted()) {
+        vscode.window.showWarningMessage('Globw: this folder is in Restricted Mode. Trust it to debug the program.');
+        return;
+    }
     const doc = editor.document;
     if (doc.isUntitled) {
         vscode.window.showWarningMessage('Globw: save the file as .gw before debugging it.');
@@ -210,7 +226,7 @@ const completionProvider = {
 /** This file's definitions (functions, classes, …) from `gw --symbols`. */
 function getSymbols(doc) {
     return new Promise((resolve) => {
-        if (doc.languageId !== 'globw' || doc.uri.scheme !== 'file') {
+        if (!trusted() || doc.languageId !== 'globw' || doc.uri.scheme !== 'file') {
             resolve([]);
             return;
         }
@@ -302,16 +318,29 @@ const hoverProvider = {
 };
 
 function activate(context) {
+    // Always: the commands (they say what to do in Restricted Mode) and keyword completion.
+    context.subscriptions.push(
+        vscode.commands.registerCommand('globw.run', run),
+        vscode.commands.registerCommand('globw.debug', debug),
+        vscode.languages.registerCompletionItemProvider('globw', completionProvider, '.'),
+        vscode.languages.registerHoverProvider('globw', hoverProvider)
+    );
+    if (trusted()) {
+        enableTools(context);
+    } else {
+        // the folder may be trusted later, in this same window
+        context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => enableTools(context)));
+    }
+}
+
+/** Everything that starts gw: only in a trusted folder. */
+function enableTools(context) {
     const diagnostics = vscode.languages.createDiagnosticCollection('globw');
     loadCatalogue();
     context.subscriptions.push(
         diagnostics,
-        vscode.commands.registerCommand('globw.run', run),
-        vscode.commands.registerCommand('globw.debug', debug),
         vscode.debug.registerDebugAdapterDescriptorFactory('globw', debugAdapterFactory),
         vscode.debug.registerDebugConfigurationProvider('globw', debugConfigurationProvider),
-        vscode.languages.registerCompletionItemProvider('globw', completionProvider, '.'),
-        vscode.languages.registerHoverProvider('globw', hoverProvider),
         vscode.languages.registerDocumentFormattingEditProvider('globw', formattingProvider),
         vscode.languages.registerDocumentSymbolProvider('globw', documentSymbolProvider),
         vscode.languages.registerDefinitionProvider('globw', definitionProvider),

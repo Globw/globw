@@ -2,7 +2,7 @@
   "name": "globw",
   "displayName": "Globw",
   "description": "Syntax, run, debugger, live errors, completion, hover, formatting, outline and go-to-definition for Globw (.gw)",
-  "version": "1.50.0",
+  "version": "1.51.0",
   "license": "Apache-2.0",
   "icon": "images/logo-square.png",
   "publisher": "globw",
@@ -79,12 +79,12 @@
       "editor/title": [
         {
           "command": "globw.run",
-          "when": "editorLangId == globw",
+          "when": "editorLangId == globw && isWorkspaceTrusted",
           "group": "navigation"
         },
         {
           "command": "globw.debug",
-          "when": "editorLangId == globw",
+          "when": "editorLangId == globw && isWorkspaceTrusted",
           "group": "navigation"
         }
       ]
@@ -108,7 +108,15 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["--allow-run", "--allow-read", "--allow-write", "--allow-net", "--allow-all", "--trace", "--profile"]
+            "enum": [
+              "--allow-run",
+              "--allow-read",
+              "--allow-write",
+              "--allow-net",
+              "--allow-all",
+              "--trace",
+              "--profile"
+            ]
           },
           "uniqueItems": true,
           "default": [],
@@ -186,5 +194,14 @@
   },
   "scripts": {
     "test": "node --test test/parse.test.js test/grammar.test.js"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode .gw files are recognized and colored, but gw is never started: running, debugging, error checking, formatting and built-in completion wait until the folder is trusted.",
+      "restrictedConfigurations": [
+        "globw.path"
+      ]
+    }
   }
 }

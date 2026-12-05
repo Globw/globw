@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.51.0
+
+- **Restricted Mode**: in a folder VS Code does not trust yet, `.gw` files are
+  now recognized and colored (before, the whole extension was turned off and
+  they showed as plain text). Nothing there starts `gw`: Run, the debugger,
+  error checking, formatting, outline and built-in completion wait until the
+  folder is trusted, then start in the same window. `globw.path` from an
+  untrusted folder's settings is ignored.
+
 ## 1.50.0
 
 - **`globw.runArgs`**: the options Run (F5) gives to `gw`, like `["--allow-run"]`
