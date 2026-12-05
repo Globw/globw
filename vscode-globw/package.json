@@ -2,7 +2,7 @@
   "name": "globw",
   "displayName": "Globw",
   "description": "Syntax, run, debugger, live errors, completion, hover, formatting, outline and go-to-definition for Globw (.gw)",
-  "version": "1.49.0",
+  "version": "1.50.0",
   "license": "Apache-2.0",
   "icon": "images/logo-square.png",
   "publisher": "globw",
@@ -103,6 +103,17 @@
           "type": "string",
           "default": "",
           "description": "Path to the gw executable. Empty: use target/release/gw in the workspace, or `gw` from PATH."
+        },
+        "globw.runArgs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["--allow-run", "--allow-read", "--allow-write", "--allow-net", "--allow-all", "--trace", "--profile"]
+          },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Options that **Run** (F5) gives to `gw`, like `[\"--allow-run\"]` to use `pylib` and `shell.run`, or `--allow-read` / `--allow-write` / `--allow-net` for files and the network. Only your user settings count: a folder's own settings cannot grant permissions."
         }
       }
     },

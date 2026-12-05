@@ -59,3 +59,19 @@ test('errors in an imported module name their file', () => {
     const [e] = parseErrors(stderr);
     assert.deepStrictEqual([e.file, e.line, e.col, e.len, e.message], ['shapes.gw', 3, 1, 1, 'division by zero']);
 });
+
+const { runCommand } = require('../run');
+
+test('Run passes the allowed options before the file', () => {
+    assert.strictEqual(
+        runCommand('C:\gw.exe', 'C:\a b.gw', ['--allow-run', '--allow-read'], 'win32'),
+        '& "C:\gw.exe" --allow-run --allow-read "C:\a b.gw"',
+    );
+    assert.strictEqual(runCommand('gw', '/x.gw', [], 'linux'), '"gw" "/x.gw"');
+});
+
+test('Run ignores unknown options, repeats and anything that is not a list', () => {
+    assert.strictEqual(runCommand('gw', 'x.gw', ['--allow-run; calc', '--allow-net', '--allow-net'], 'linux'), '"gw" --allow-net "x.gw"');
+    assert.strictEqual(runCommand('gw', 'x.gw', '--allow-all', 'linux'), '"gw" "x.gw"');
+    assert.strictEqual(runCommand('gw', 'x.gw', undefined, 'linux'), '"gw" "x.gw"');
+});

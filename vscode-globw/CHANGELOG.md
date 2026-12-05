@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.50.0
+
+- **`globw.runArgs`**: the options Run (F5) gives to `gw`, like `["--allow-run"]`
+  to use `pylib`, or `--allow-read`, `--allow-write`, `--allow-net`. Only the
+  known options are passed, and only from your user settings: a folder's own
+  settings cannot grant permissions.
+
 ## 1.49.0
 
 - **Run** stops the program still running from the previous Run (a loop that

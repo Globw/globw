@@ -6,6 +6,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { runCommand } = require('./run');
 
 const EXE = process.platform === 'win32' ? 'gw.exe' : 'gw';
 
@@ -119,9 +120,9 @@ async function run() {
             : { name: 'Globw' };
     const terminal = vscode.window.createTerminal(opts);
     terminal.show();
-    const exe = globwPath();
-    const cmd = process.platform === 'win32' ? `& "${exe}" "${doc.fileName}"` : `"${exe}" "${doc.fileName}"`;
-    terminal.sendText(cmd);
+    const args = vscode.workspace.getConfiguration('globw').inspect('runArgs');
+    // only the user's own settings: a folder's settings cannot grant permissions
+    terminal.sendText(runCommand(globwPath(), doc.fileName, args && args.globalValue, process.platform));
 }
 
 /** Saves the file and starts the debugger on it (breakpoints, stepping, variables). */
