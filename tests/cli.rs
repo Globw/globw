@@ -1686,3 +1686,22 @@ n = random.randint(1, 6) + 1
     assert_eq!(code, 0, "{}", stderr);
     assert_eq!(stdout, "5 4.0 3.141592653589793\n3.0\n3\n");
 }
+
+#[test]
+fn python_calls_take_values_by_name() {
+    let bad = write_prog("pykw_bad.gw", "import pylib.json\nvariables:\n    t as string\nt = json.dumps([1], indent = 2, indent = 3)\n");
+    let (code, _, stderr) = globw(&["--allow-run", bad.to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("\"indent\" gets two values"), "{}", stderr);
+    if !has_python("import json") {
+        eprintln!("skipped: no Python");
+        return;
+    }
+    let prog = write_prog(
+        "pykw.gw",
+        "import pylib\nimport pylib.json\nvariables:\n    t as string\n    b, f as int\nt = json.dumps([3, 1, 2], separators = [\",\", \":\"])\noutput(t)\nb = pylib.module(\"builtins\")\noutput(pylib.to_text(pylib.method(b, \"sorted\", [3, 1, 2], reverse = true)))\nf = pylib.get(b, \"round\")\noutput(pylib.to_float(pylib.call(f, 2.567, ndigits = 1)))\n",
+    );
+    let (code, stdout, stderr) = globw(&["--allow-run", prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "[3,1,2]\n[3, 2, 1]\n2.6\n");
+}

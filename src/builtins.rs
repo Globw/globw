@@ -195,6 +195,9 @@ pub enum Builtin {
     PyToNungw,
     PyFree,
     PyPathCall,
+    PyPathCallNamed,
+    PyCallNamed,
+    PyMethodNamed,
     PyPathGet,
     // module "math" (extra maths)
     MathGcd,
@@ -1192,6 +1195,10 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
     (PyFree, "pylib.free", Sig::Fixed(&[I], None)),
     // internal: what `random.randint(1, 100)` becomes after `import pylib.random`
     (PyPathCall, "pylib.__pcall", Sig::Flexible { function: true }),
+    // internal: the same with values given by name (k = 2); the names come as "k,n"
+    (PyPathCallNamed, "pylib.__pcallk", Sig::Flexible { function: true }),
+    (PyCallNamed, "pylib.__callk", Sig::Flexible { function: true }),
+    (PyMethodNamed, "pylib.__methodk", Sig::Flexible { function: true }),
     (PyPathGet, "pylib.__pget", Sig::Fixed(&[S, S], Some(Int))),
     (MathGcd, "math.gcd", Sig::Fixed(&[I, I], Some(Int))),
     (MathLcm, "math.lcm", Sig::Fixed(&[I, I], Some(Int))),
@@ -3831,7 +3838,8 @@ impl Builtin {
             self,
             PyVersion | PyModule | PyEval | PyRun | PyGet | PySet | PyShare | PyCall | PyMethod | PyCallWith | PyMethodWith
                 | PyValue | PyItem | PyLen | PyIsNone | PyToInt | PyToReal | PyToText | PyToBool | PyToInts | PyToReals
-                | PyToTexts | PyToNungw | PyFree | PyPathCall | PyPathGet
+                | PyToTexts | PyToNungw | PyFree | PyPathCall | PyPathGet | PyPathCallNamed | PyCallNamed
+                | PyMethodNamed
         )
     }
 

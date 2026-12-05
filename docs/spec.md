@@ -1565,8 +1565,11 @@ output(pylib.to_float(pylib.method(a, "mean"))) ' 0.5
   `Python raised ZeroDivisionError: division by zero`. A missing module also
   says how to install it (`python -m pip install ...`).
 - Python's `print` and Globw's `output` appear in the order they ran.
-- Keyword arguments are passed through Python: `pylib.share("df", d)` then
-  `pylib.eval("df.to_csv('out.csv', index=False)")`.
+- Values **by name** (Python's keyword arguments) are written as in a Globw call,
+  after the others: `random.sample(xs, k = 3)`,
+  `pylib.method(df, "to_csv", "out.csv", index = false)`,
+  `pylib.call(f, 2.567, ndigits = 1)`. A name given twice is an error before
+  running; a name the Python function does not take is Python's `TypeError`.
 - Each call crosses from Globw to Python and back: fine for calling a library,
   slow inside a loop of millions of turns. Work that runs in Python runs at
   Python's speed, on one core.

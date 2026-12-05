@@ -911,7 +911,10 @@ impl<'p> Checker<'p> {
         if name == "pylib.__call" || name == "pylib.__get" {
             // a Python value (after import pylib.x) where no type says what it should become
             args.iter().skip(2).for_each(|a| {
-                self.expr(a);
+                match &a.kind {
+                    ExprKind::Named(_, v) => self.expr(v),
+                    _ => self.expr(a),
+                };
             });
             let call = match (&args[0].kind, &args[1].kind) {
                 (ExprKind::Str(m), ExprKind::Str(f)) => format!("{}.{}", m.rsplit('.').next().unwrap_or(m), f),
@@ -925,6 +928,42 @@ impl<'p> Checker<'p> {
                     )),
             );
             return unknown(pos);
+        }
+        // values by name for Python (random.sample(xs, k = 2), pylib.method(df, "to_csv", f, index = false)):
+        // the positional values first, then the named ones, their names in one text
+        let named_form = match name {
+            "pylib.__pcall" => Some(("pylib.__pcallk", 2)),
+            "pylib.call" => Some(("pylib.__callk", 1)),
+            "pylib.method" => Some(("pylib.__methodk", 2)),
+            _ => None,
+        };
+        if let Some((target, fixed)) = named_form {
+            if args.iter().any(|a| matches!(a.kind, ExprKind::Named(..))) {
+                if args.len() <= fixed || args[..fixed].iter().any(|a| matches!(a.kind, ExprKind::Named(..))) {
+                    self.report_structural(Error::new(pos, format!("{}: the values by name come after the others", name)));
+                    return unknown(pos);
+                }
+                let mut names: Vec<String> = Vec::new();
+                let (mut plain, mut by_name) = (Vec::new(), Vec::new());
+                for a in &args[fixed..] {
+                    match &a.kind {
+                        ExprKind::Named(n, v) => {
+                            if names.contains(n) {
+                                self.report_structural(Error::new(a.pos, format!("\"{}\" gets two values", n)));
+                                return unknown(pos);
+                            }
+                            names.push(n.clone());
+                            by_name.push(if is_python(v) { python_handle((**v).clone()) } else { (**v).clone() });
+                        }
+                        _ => plain.push(if is_python(a) { python_handle(a.clone()) } else { a.clone() }),
+                    }
+                }
+                let mut all = args[..fixed].iter().map(|a| if is_python(a) { python_handle(a.clone()) } else { a.clone() }).collect::<Vec<_>>();
+                all.push(Expr { kind: ExprKind::Str(names.join(",")), pos });
+                all.extend(plain);
+                all.extend(by_name);
+                return self.call_expr(target, &all, pos);
+            }
         }
         if name.starts_with("pylib.") && !name.starts_with("pylib.__") && args.iter().any(is_python) {
             // pylib.to_int(random.randint(1, 6)): inside pylib's own functions it stays a handle

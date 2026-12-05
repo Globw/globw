@@ -5,6 +5,8 @@
 - **One `random`** for ints and floats: `random(1, 6)` is an int from 1 to 6,
   `random(0, 2.5)` a float from 0 to 2.5, `random()` a float from 0 to 1.
   `random_float()` still works.
+- **Values by name for Python**, as Python's keyword arguments:
+  `random.sample(xs, k = 3)`, `pylib.method(df, "to_csv", "out.csv", index = false)`.
 - **`import pylib.random`**: a Python module used with a dot, as in Python
   (`secret = random.randint(1, 100)`); its results become the type of the
   variable, `output` or `return` that takes them, checked before running.

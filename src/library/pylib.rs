@@ -927,6 +927,91 @@ pub(super) fn py_path_call(module: &str, attr: &str, values: &[Value]) -> Result
     .map(temp)
 }
 
+/// f(positional..., name = value...): the last `names.len()` values are the named ones.
+unsafe fn call_named(a: &Api, f: P, values: &[Value], names: &[&str]) -> Result<P, String> {
+    let split = values.len() - names.len();
+    let t = (a.tuple_new)(split as isize);
+    if t.is_null() {
+        return Err(error(a));
+    }
+    let d = (a.dict_new)();
+    if d.is_null() {
+        (a.decref)(t);
+        return Err(error(a));
+    }
+    let done = |r: Result<P, String>| {
+        (a.decref)(t);
+        (a.decref)(d);
+        r
+    };
+    for (i, v) in values[..split].iter().enumerate() {
+        match to_py(a, v) {
+            Ok(p) => {
+                (a.tuple_set)(t, i as isize, p); // steals p
+            }
+            Err(e) => return done(Err(e)),
+        }
+    }
+    for (name, v) in names.iter().zip(&values[split..]) {
+        let key = match cstr(name, "name") {
+            Ok(k) => k,
+            Err(e) => return done(Err(e)),
+        };
+        let p = match to_py(a, v) {
+            Ok(p) => p,
+            Err(e) => return done(Err(e)),
+        };
+        let r = (a.dict_set_str)(d, key.as_ptr(), p);
+        (a.decref)(p);
+        if r != 0 {
+            return done(Err(error(a)));
+        }
+    }
+    let r = (a.call)(f, t, d);
+    done(if r.is_null() { Err(error(a)) } else { Ok(r) })
+}
+
+fn split_names(names: &str) -> Vec<&str> {
+    names.split(',').filter(|n| !n.is_empty()).collect()
+}
+
+/// `random.sample(xs, k = 2)` after `import pylib.random`.
+pub(super) fn py_path_call_named(module: &str, attr: &str, names: &str, values: &[Value]) -> Result<i64, String> {
+    let names = split_names(names);
+    with_gil(|a| unsafe {
+        let f = path_attr(a, module, attr)?;
+        let r = call_named(a, f, values, &names);
+        (a.decref)(f);
+        keep(a, r?)
+    })
+    .map(temp)
+}
+
+/// `pylib.call(f, x, name = value)` and `pylib.method(o, "m", x, name = value)`.
+pub(super) fn py_call_named(h: i64, method: Option<&str>, names: &str, values: &[Value]) -> Result<i64, String> {
+    let o = obj(h)?;
+    let names = split_names(names);
+    with_gil(|a| unsafe {
+        let f = match method {
+            Some(m) => {
+                let c = cstr(m, "name")?;
+                let f = (a.get_attr)(o, c.as_ptr());
+                if f.is_null() {
+                    return Err(error(a));
+                }
+                f
+            }
+            None => {
+                (a.incref)(o);
+                o
+            }
+        };
+        let r = call_named(a, f, values, &names);
+        (a.decref)(f);
+        keep(a, r?)
+    })
+}
+
 /// `math.pi` after `import pylib.math as pymath`.
 pub(super) fn py_path_get(module: &str, attr: &str) -> Result<i64, String> {
     with_gil(|a| unsafe {
