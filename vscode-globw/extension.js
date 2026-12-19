@@ -16,14 +16,18 @@ const EXE = process.platform === 'win32' ? 'gw.exe' : 'gw';
 // Keywords offered in completion alongside the builtins.
 const KEYWORDS = [
     'variables', 'function', 'procedure', 'return', 'end', 'if', 'else', 'for', 'from', 'to', 'step',
-    'while', 'do', 'break', 'continue', 'import', 'lazy', 'as', 'of', 'list', 'dict', 'set', 'to',
-    'int', 'float', 'string', 'bool', 'nungw', 'new', 'class', 'extends', 'try', 'catch', 'always',
+    'while', 'break', 'continue', 'import', 'lazy', 'as', 'of', 'list', 'dict', 'set', 'to',
+    'int', 'float', 'string', 'bool', 'nungw', 'new', 'class', 'try', 'catch', 'always',
     'and', 'or', 'not', 'true', 'false', 'none', 'in', 'gives', 'output', 'input', 'append', 'remove', 'length',
     'match', 'when', 'const', 'repeat', 'global', 'is', 'fail', 'format', 'enum',
 ];
 
 // Map of builtin name -> signature string, loaded once from `gw --builtins`.
 let catalogue = new Map();
+
+// For each checked file, the imported modules it last put errors on: cleared on the
+// next check, so an error fixed in a module does not stay underlined there.
+const moduleMarks = new Map();
 
 /** Whether gw may be started: never in a folder that is not trusted. */
 function trusted() {
@@ -92,18 +96,24 @@ function check(doc, diagnostics) {
             const text = e.hint ? `${e.message}\nHint: ${e.hint}` : e.message;
             const d = new vscode.Diagnostic(range, text, vscode.DiagnosticSeverity.Error);
             d.source = 'globw';
-            const uri = e.file ? vscode.Uri.file(path.join(path.dirname(doc.fileName), e.file)) : doc.uri;
+            // e.file is relative to the program's folder (libs/m.gw) or a full path
+            const uri = e.file ? vscode.Uri.file(path.resolve(path.dirname(doc.fileName), e.file)) : doc.uri;
             if (!byFile.has(uri.toString())) byFile.set(uri.toString(), { uri, items: [] });
             byFile.get(uri.toString()).items.push(d);
             if (e.file && !marked.has(e.file)) {
                 marked.add(e.file);
-                const il = importLine(doc, e.file.replace(/\.gw$/, ''));
+                const il = importLine(doc, path.basename(e.file).replace(/\.gw$/, ''));
                 const where = new vscode.Range(il, 0, il, doc.lineAt(il).text.length);
                 const note = new vscode.Diagnostic(where, `error in ${e.file}: ${e.message}`, vscode.DiagnosticSeverity.Error);
                 note.source = 'globw';
                 byFile.get(doc.uri.toString()).items.push(note);
             }
         }
+        const key = doc.uri.toString();
+        for (const old of moduleMarks.get(key) || []) {
+            if (!byFile.has(old)) diagnostics.delete(vscode.Uri.parse(old));
+        }
+        moduleMarks.set(key, [...byFile.keys()].filter((k) => k !== key));
         for (const { uri, items } of byFile.values()) diagnostics.set(uri, items);
     });
 }

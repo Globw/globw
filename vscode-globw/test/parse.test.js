@@ -65,13 +65,18 @@ const { runCommand } = require('../run');
 test('Run passes the allowed options before the file', () => {
     assert.strictEqual(
         runCommand('C:\gw.exe', 'C:\a b.gw', ['--allow-run', '--allow-read'], 'win32'),
-        '& "C:\gw.exe" --allow-run --allow-read "C:\a b.gw"',
+        "& 'C:\gw.exe' --allow-run --allow-read 'C:\a b.gw'",
     );
-    assert.strictEqual(runCommand('gw', '/x.gw', [], 'linux'), '"gw" "/x.gw"');
+    assert.strictEqual(runCommand('gw', '/x.gw', [], 'linux'), "'gw' '/x.gw'");
+});
+
+test('Run quotes paths so $, backticks and quotes stay text', () => {
+    assert.strictEqual(runCommand('gw', "C:\\a$(calc)\\it's`x.gw", [], 'win32'), "& 'gw' 'C:\\a$(calc)\\it''s`x.gw'");
+    assert.strictEqual(runCommand('gw', "/a$(id)/it's.gw", [], 'linux'), "'gw' '/a$(id)/it'\\''s.gw'");
 });
 
 test('Run ignores unknown options, repeats and anything that is not a list', () => {
-    assert.strictEqual(runCommand('gw', 'x.gw', ['--allow-run; calc', '--allow-net', '--allow-net'], 'linux'), '"gw" --allow-net "x.gw"');
-    assert.strictEqual(runCommand('gw', 'x.gw', '--allow-all', 'linux'), '"gw" "x.gw"');
-    assert.strictEqual(runCommand('gw', 'x.gw', undefined, 'linux'), '"gw" "x.gw"');
+    assert.strictEqual(runCommand('gw', 'x.gw', ['--allow-run; calc', '--allow-net', '--allow-net'], 'linux'), "'gw' --allow-net 'x.gw'");
+    assert.strictEqual(runCommand('gw', 'x.gw', '--allow-all', 'linux'), "'gw' 'x.gw'");
+    assert.strictEqual(runCommand('gw', 'x.gw', undefined, 'linux'), "'gw' 'x.gw'");
 });

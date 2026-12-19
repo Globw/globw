@@ -119,5 +119,16 @@ test('keywords, constants, strings and comments are not variables', () => {
     assert.strictEqual(scope(line, "' check"), 'comment.line.quote.globw');
     assert.strictEqual(scope('s = "a b"', '"a b"'), 'string.quoted.double.globw');
     assert.strictEqual(scope('end if', 'end if'), 'keyword.control.globw');
+    assert.strictEqual(scope('end', 'end'), 'keyword.control.globw');
+    assert.strictEqual(scope('    end \' loop', 'end'), 'keyword.control.globw');
+    assert.strictEqual(scope('end loop', 'end loop'), 'keyword.control.globw');
     assert.notStrictEqual(scope('IF(x)', 'IF'), 'keyword.control.globw', 'uppercase words are not keywords');
+});
+
+test('standard library modules after the 0.1.8 reorganisation', () => {
+    const line = 'x = units.convert(3, "km", "mile") + constants.value("pi")';
+    assert.strictEqual(scope(line, 'units'), 'support.class.module.globw');
+    assert.strictEqual(scope(line, 'convert'), 'support.function.builtin.globw');
+    assert.strictEqual(scope(line, 'constants'), 'support.class.module.globw');
+    assert.notStrictEqual(scope('spongebob.case("a")', 'spongebob'), 'support.class.module.globw', 'removed modules are not highlighted');
 });

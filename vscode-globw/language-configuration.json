@@ -45,8 +45,8 @@
     ]
   ],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(((if|else|while|for|repeat|function|procedure)\\b(?!.*\\bend\\b).*)|((global\\s+)?variables\\s*:\\s*))$",
-    "decreaseIndentPattern": "^\\s*(end\\s+(if|loop|function|procedure)|else)\\b"
+    "increaseIndentPattern": "^\\s*(((if|else|while|for|repeat|function|procedure|class|try|catch|always|match|when)\\b(?!.*\\b(end|gives)\\b).*)|((global\\s+)?variables\\s*:\\s*))$",
+    "decreaseIndentPattern": "^\\s*(end|else|catch|always)\\b"
   },
   "wordPattern": "[\\p{L}_][\\p{L}\\p{N}_]*"
 }

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.52.0
+
+- **A plain `end`** (Globw 0.1.8) is colored as a keyword, and Enter after
+  `class`, `try`, `catch`, `always`, `match` and `when` indents the next line;
+  `end`, `else`, `catch` and `always` move back by themselves.
+- **Run with unusual folder names**: the file path is now quoted so that `$`,
+  backticks and apostrophes stay part of the name. Before, a folder like
+  `a$(calc)` broke Run or could even run a command.
+- **Errors in a module in `libs/`** are shown in that file (they pointed to a
+  file next to the program that did not exist); an error fixed in an imported
+  module no longer stays underlined there.
+- Module names are colored for the standard library as it is now (`units`,
+  `constants`, `numbers`, `vec`, ...), no longer for the removed modules.
+- Completion no longer offers `do` and `extends`, which are not Globw words.
+
 ## 1.51.0
 
 - **Restricted Mode**: in a folder VS Code does not trust yet, `.gw` files are
