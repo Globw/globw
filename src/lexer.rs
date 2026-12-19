@@ -51,6 +51,8 @@ pub enum Tok {
     Match,
     When,
     EndMatch,
+    /// a bare `end`: closes whichever block is open
+    End,
     // symbols
     Assign,
     Eq,
@@ -477,6 +479,13 @@ impl Scanner {
         let w = self.read_word();
         if w == "end" {
             self.skip_blanks();
+            // a bare `end` (nothing else on the line but a comment) closes
+            // whatever block is open; the parser decides which
+            if !self.peek(0).is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                let len = 3;
+                self.push(Tok::End, line, col, len);
+                return Ok(());
+            }
             let tok = match self.read_word().as_str() {
                 "if" => Tok::EndIf,
                 "loop" => Tok::EndLoop,
@@ -489,9 +498,9 @@ impl Scanner {
                 _ => {
                     return Err(Error::new(
                         Pos::new(line, col, 3),
-                        "end must be followed by if, loop, function, procedure, class, enum, try or match",
+                        "end can stand alone, or be followed by if, loop, function, procedure, class, enum, try or match",
                     )
-                    .with_hint("for example: end if or end loop"))
+                    .with_hint("for example: end, end if or end loop"))
                 }
             };
             let len = self.col - col;
@@ -614,6 +623,12 @@ mod tests {
     }
 
     #[test]
+    fn bare_end() {
+        assert_eq!(toks("end\nend ' done\nend  "), vec![End, Newline, End, Newline, End, Newline, Eof]);
+        assert!(tokenize("end foo").is_err());
+    }
+
+    #[test]
     fn uppercase_words_are_names() {
         assert_eq!(toks("IF WHILE")[..2], [name("IF"), name("WHILE")]);
     }
@@ -692,7 +707,7 @@ mod tests {
     fn errors() {
         let msg = |s: &str| tokenize(s).unwrap_err().message;
         assert_eq!(msg("\"abc"), "unterminated string");
-        assert_eq!(msg("end x"), "end must be followed by if, loop, function, procedure, class, enum, try or match");
+        assert_eq!(msg("end x"), "end can stand alone, or be followed by if, loop, function, procedure, class, enum, try or match");
         assert_eq!(msg("a # b"), "invalid character '#'");
         assert_eq!(msg("a <> b"), "invalid operator <>");
         assert_eq!(msg("99999999999999999999"), "integer too large");

@@ -6429,14 +6429,8 @@ pub fn call(b: Builtin, args: &[Value]) -> Result<Value, String> {
             Value::Int(syn_push(samples))
         }
         SynthPlay => {
-            let path = text(&args[0]).to_string();
-            #[cfg(windows)]
-            let r = std::process::Command::new("cmd").args(["/C", "start", "", &path]).spawn();
-            #[cfg(target_os = "macos")]
-            let r = std::process::Command::new("open").arg(&path).spawn();
-            #[cfg(not(any(windows, target_os = "macos")))]
-            let r = std::process::Command::new("xdg-open").arg(&path).spawn();
-            r.map_err(|e| format!("synth.play: cannot play {}: {}", path, e))?;
+            let path = text(&args[0]);
+            ui::shell_open(path).map_err(|e| format!("synth.play: cannot play {}: {}", path, e))?;
             Value::Null
         }
         SynthFree => {

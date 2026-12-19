@@ -2,6 +2,28 @@
 
 ## 0.1.8 — unreleased
 
+- **A plain `end` closes any block.** `if`, `for`, `while`, `function`,
+  `procedure`, `class`, `enum`, `try` and `match` can all end with `end`; the
+  long forms (`end if`, `end loop`, ...) still work and are still checked, so
+  no program changes. `gw fmt` and the VS Code extension handle both.
+
+- **Fix: `import jit` said "module not found"** since the standard library was
+  put in order (jit has no functions, so it had been left out of the list).
+- **Fix: errors and breakpoints in a module in `libs/`** now name the real file
+  (`libs/m.gw`, or the full path for a module found elsewhere); they said
+  `m.gw`, so editors looked next to the program and the debugger never
+  stopped there.
+- **Fix: the REPL reads `match`, `repeat` and multi-line `enum` blocks** whole
+  (before, each line ran on its own).
+- `units.convert` with an empty unit name no longer suggests "celsius".
+- Examples in the language reference that did not compile are fixed (a value
+  read before it was set, a class before `variables:`, `add` and `line` used
+  as names although they are built-ins).
+- **Fix: `ui.open` with a `&` in the address (Windows).** The URL went through
+  `cmd /C start`, which cut it at the first `&` and ran what followed as a
+  command. `ui.open`, `ui.app` (fallback) and `synth.play` now open the
+  address with ShellExecute directly, so `?q=a&format=json` arrives whole.
+
 - **The standard library put in order: from 1012 modules to 59.** The small
   modules with one or two functions each are gathered by subject: `math`,
   `numbers`, `geom`, `vec`, `str`, `encode`, `hash`, `valid`, `pick`,

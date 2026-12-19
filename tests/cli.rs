@@ -55,6 +55,16 @@ fn repl_blocks_and_definitions() {
 }
 
 #[test]
+fn repl_reads_match_repeat_and_enum_blocks() {
+    let input = "n as int\nn = 2\nmatch n\n    when 2\n        output(\"two\")\nend\n\
+        repeat\n    output(\"once\")\nwhile(false)\n\
+        enum Col\n    red, green\nend enum\noutput(Col.green)\n";
+    let (code, stdout, stderr) = globw_stdin(&["--repl"], input);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "two\nonce\ngreen\n", "{}", stderr);
+}
+
+#[test]
 fn trace_prints_executed_lines() {
     // --trace prints each executed source line to stderr; program output stays on stdout
     let path = std::env::temp_dir().join("gw_trace_test.gw");
@@ -1733,4 +1743,33 @@ fn old_standard_library_names_say_the_new_ones() {
     std::fs::write(dir.join("circle.gw"), "function area(r as float) as float\n    return 3.0 * r * r\nend function\n").unwrap();
     let (code, stdout, stderr) = run("import circle\noutput(circle.area(1.0))\n");
     assert_eq!((code, stdout.as_str()), (0, "3.0\n"), "{}", stderr);
+}
+
+#[test]
+fn bare_end_closes_any_block() {
+    // every kind of block closed by a plain `end`, mixed with `end loop`
+    let (code, stdout, stderr) = globw(&["tests/fixtures/bare_end.gw"]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "42\n1\n2 pari\ntre\n4 pari\n5\npreso boom\nsempre\nnove\nciao mondo\nverde\n");
+    let dir = std::env::temp_dir().join("globw_bare_end_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |src: &str| {
+        std::fs::write(dir.join("p.gw"), src).unwrap();
+        globw(&[dir.join("p.gw").to_str().unwrap()])
+    };
+    let (_, _, stderr) = run("output(1)\nend\n");
+    assert!(stderr.contains("end without a block to close"), "{}", stderr);
+    let (_, _, stderr) = run("try\n    output(1)\nend\n");
+    assert!(stderr.contains("the try on line 1 is not closed yet"), "{}", stderr);
+    let (_, _, stderr) = run("if(true)\n    output(1)\nend loop\n");
+    assert!(stderr.contains("close it first with end if"), "{}", stderr);
+}
+
+#[test]
+fn import_jit_is_found() {
+    let dir = std::env::temp_dir().join("globw_import_jit_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.gw"), "import jit\nvariables:\n    i, s as int\ns = 0\nfor(i from 1 to 1000)\n    s = s + i\nend\noutput(s)\n").unwrap();
+    let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
+    assert_eq!((code, stdout.as_str()), (0, "500500\n"), "{}", stderr);
 }

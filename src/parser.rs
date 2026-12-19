@@ -93,6 +93,7 @@ fn text(t: &Tok) -> &'static str {
         Tok::Match => "match",
         Tok::When => "when",
         Tok::EndMatch => "end match",
+        Tok::End => "end",
         Tok::Plus => "+",
         Tok::Minus => "-",
         Tok::Star => "*",
@@ -111,6 +112,22 @@ fn text(t: &Tok) -> &'static str {
 }
 
 
+
+/// The `end ...` tokens that close a block.
+fn is_closer(t: &Tok) -> bool {
+    matches!(
+        t,
+        Tok::EndIf
+            | Tok::EndLoop
+            | Tok::EndFunction
+            | Tok::EndProcedure
+            | Tok::EndClass
+            | Tok::EndEnum
+            | Tok::EndTry
+            | Tok::EndMatch
+            | Tok::End
+    )
+}
 
 /// Whether a word is one of the four built-in simple types.
 fn is_base_type_word(w: &str) -> bool {
@@ -153,8 +170,12 @@ impl Parser {
         tok
     }
 
+    /// Whether the current token is `t`. A bare `end` counts as any block
+    /// closer (`end if`, `end loop`, ...): the block being parsed decides
+    /// which one it closes.
     pub(crate) fn is(&self, t: &Tok) -> bool {
-        self.tok() == t
+        let tok = self.tok();
+        tok == t || (*tok == Tok::End && is_closer(t))
     }
 
     pub(crate) fn accept(&mut self, t: &Tok) -> bool {
@@ -833,7 +854,7 @@ impl Parser {
         let mut body = Vec::new();
         self.skip_newlines();
         loop {
-            if ends.contains(self.tok()) {
+            if ends.iter().any(|e| self.is(e)) {
                 return Ok(body);
             }
             if let Some(indent) = repeat_indent {
@@ -846,7 +867,7 @@ impl Parser {
                     return Err(Error::new(opened, format!("this {} is never closed", what))
                         .with_hint(format!("add {} at the end of the block", closer)))
                 }
-                Tok::EndIf | Tok::EndLoop | Tok::EndFunction | Tok::EndProcedure | Tok::Else => {
+                Tok::EndIf | Tok::EndLoop | Tok::EndFunction | Tok::EndProcedure | Tok::Else | Tok::End => {
                     return Err(Error::new(
                         self.pos(),
                         format!(
@@ -925,6 +946,7 @@ impl Parser {
                     .with_hint("an else followed directly by if(...) is closed by a single end if"))
             }
             Tok::EndLoop => return self.fail("end loop without a matching while or for"),
+            Tok::End => return self.fail("end without a block to close"),
             other => return self.fail(format!("a statement cannot start with {}", describe(&other))),
         };
         Ok(Stmt { kind, pos })
@@ -1187,7 +1209,7 @@ impl Parser {
     fn match_arm_body(&mut self) -> Result<Vec<Stmt>, Error> {
         let mut body = Vec::new();
         self.skip_newlines();
-        while !matches!(self.tok(), Tok::When | Tok::Else | Tok::EndMatch | Tok::Eof) {
+        while !matches!(self.tok(), Tok::When | Tok::Else | Tok::EndMatch | Tok::End | Tok::Eof) {
             body.push(self.stmt()?);
             self.skip_newlines();
         }

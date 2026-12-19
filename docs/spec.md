@@ -23,6 +23,8 @@ A program is a sequence of lines, **one statement per line**, in this order:
 
 Comments run from `'` to the end of the line. Blank lines are ignored.
 
+Every block can be closed by a plain **`end`**, or by the longer form that names it (`end if`, `end loop`, `end function`, `end procedure`, `end class`, `end enum`, `end try`, `end match`). The two are the same; the long form helps when blocks are deeply nested, and a wrong one is an error (`end loop` cannot close an `if`).
+
 ```
 global variables:
     counter as int
@@ -41,7 +43,7 @@ output(double(n))
 
 ## 3. Lexical rules
 
-- **Keywords are lowercase only**: `if`, `else`, `end if`, `while`, `for`, `from`, `to`, `step`, `repeat`, `end loop`, `function`, `end function`, `procedure`, `end procedure`, `return`, `global`, `break`, `continue`, `try`, `catch`, `always`, `fail`, `gives`, `and`, `or`, `not`, `div`, `mod`, `true`, `false`. `import`, `lazy` (at the start of a line) and `in` (in `for`) are keywords only where they are used that way.
+- **Keywords are lowercase only**: `if`, `else`, `end`, `end if`, `while`, `for`, `from`, `to`, `step`, `repeat`, `end loop`, `function`, `end function`, `procedure`, `end procedure`, `return`, `global`, `break`, `continue`, `try`, `catch`, `always`, `fail`, `gives`, `and`, `or`, `not`, `div`, `mod`, `true`, `false`. `import`, `lazy` (at the start of a line) and `in` (in `for`) are keywords only where they are used that way.
   The same word in another case (`IF`, `If`) is not a keyword. It is treated as a name, and the resulting error suggests the lowercase form.
 - **Declarations**: `variables:`, `as`, `of` and the type names `int`, `float`, `string`, `bool` are written in lowercase, exactly like that.
 - **Built-in procedures and functions** are lowercase too (`input`, `output`, `length`, `window`, `rect`…). All keywords and built-in names are reserved: they cannot name variables or functions.
@@ -372,6 +374,7 @@ The graphics window can also show simple 3D scenes. The 3D commands draw into th
 ```
 variables:
     angle as float
+angle = 0
 window(800, 600, "3D")
 camera(0, 2, -6, 0, -15)
 while(open())
@@ -956,6 +959,8 @@ import gtq
 variables:
     on as bool
     vol as float
+on = false
+vol = 50
 window(400, 250, "My app")
 while(open())
     clear("#1e293b")
@@ -1148,6 +1153,10 @@ way to share modules. The module name comes from the file name in the URL
 A class groups data (fields) and the operations on it (methods). Objects are made with `new`.
 
 ```
+variables:
+    p as Point
+    path as list of Point
+
 class Point
     variables:
         x, y as float
@@ -1167,15 +1176,11 @@ class Point
     end procedure
 end class
 
-variables:
-    p as Point
-    line as list of Point
-
 p = new Point(3, 4)
 output(p.x, " ", p.distance(new Point(0, 0)))
 p.move(1, -1)
-append(line, new Point(0, 0))
-output(line[1].x)
+append(path, new Point(0, 0))
+output(path[1].x)
 ```
 
 - **Definition:** `class Name ... end class`, at the top level like functions, after the main `variables:` block. Fields go in one or more `variables:` blocks; methods are `function`/`procedure` definitions. A class can be used before it is defined. (For now classes are defined only in the main program, not in imported modules.)
@@ -1197,7 +1202,9 @@ A run-time error normally stops the program. A `try` block catches it instead.
 ```
 variables:
     problem as string
+    n as int
 
+n = 0
 try
     output(100 div n)
 catch problem                ' "problem" receives the error message
@@ -1225,12 +1232,13 @@ through the variable. There are also short anonymous functions (lambdas).
 ```
 variables:
     op as function(int, int) as int     ' a function type
+    double, noisy as function(int) as int
 
-function add(a as int, b as int) as int
+function plus(a as int, b as int) as int
     return a + b
 end function
 
-op = add                                ' a named function used as a value
+op = plus                               ' a named function used as a value
 output(op(3, 4))                         ' called through the variable
 
 ' a lambda: one line with "gives", or a block closed by end function

@@ -2331,6 +2331,8 @@ pub const BUILTIN_MODULES: &[&str] = &[
     "physics", "weather", "nungw", "counter", "chart", "table", "iter", "chem", "ease", "gwgame",
     "model", "db", "serve", "proc", "gtq", "net", "grad", "gwframe", "gwsim", "synth", "symbol",
     "ai", "task", "units", "constants",
+    // no functions of its own: `import jit` turns on the compiler
+    "jit",
 ];
 
 /// Functions that moved when the standard library was put in order (0.1.8): the old

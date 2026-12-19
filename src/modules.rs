@@ -156,7 +156,14 @@ pub fn load(main: SourceFile, dir: &Path) -> (Vec<SourceFile>, Result<Program, V
                 Err(e) => return (files, Err(vec![Error::new(imp.pos, format!("cannot read {}: {}", file_name, e))])),
             };
             let id = files.len();
-            files.push(SourceFile { name: file_name, text });
+            // the name errors and the debugger use: relative to the program's folder
+            // (`libs/m.gw`), or the full path for a module found elsewhere, so an
+            // editor can open the right file
+            let name = match path.strip_prefix(dir) {
+                Ok(rel) => rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/"),
+                Err(_) => path.to_string_lossy().into_owned(),
+            };
+            files.push(SourceFile { name, text });
             let program = match parse_file(&files[id].text, id as u16) {
                 Ok(p) => p,
                 Err(e) => return (files, Err(vec![e])),

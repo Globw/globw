@@ -6,15 +6,42 @@ use std::process::Command;
 
 /// Opens `url` in the user's default browser.
 pub(super) fn ui_open(url: &str) -> Result<(), String> {
-    let spawned = if cfg!(windows) {
-        // `start` needs an empty "" as the window title before the URL
-        Command::new("cmd").args(["/C", "start", "", url]).spawn()
-    } else if cfg!(target_os = "macos") {
-        Command::new("open").arg(url).spawn()
-    } else {
-        Command::new("xdg-open").arg(url).spawn()
-    };
-    spawned.map(|_| ()).map_err(|e| format!("ui.open: cannot open the browser ({})", e))
+    shell_open(url).map_err(|e| format!("ui.open: cannot open the browser ({})", e))
+}
+
+/// Opens a URL or a file with the program the system associates with it.
+/// On Windows this calls ShellExecuteW directly: going through `cmd /C start`
+/// would cut the text at the first `&` and run the rest as a command.
+#[cfg(windows)]
+pub(super) fn shell_open(target: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut core::ffi::c_void,
+            op: *const u16,
+            file: *const u16,
+            params: *const u16,
+            dir: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    if target.contains('\0') {
+        return Err("the text contains a NUL character".to_string());
+    }
+    let wide = |s: &str| std::ffi::OsStr::new(s).encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (op, file) = (wide("open"), wide(target));
+    // SAFETY: both strings are NUL-terminated and live across the call; the
+    // other pointers may be null. 1 = SW_SHOWNORMAL.
+    let r = unsafe { ShellExecuteW(core::ptr::null_mut(), op.as_ptr(), file.as_ptr(), core::ptr::null(), core::ptr::null(), 1) };
+    // values above 32 mean success
+    if r > 32 { Ok(()) } else { Err(format!("ShellExecute error {}", r)) }
+}
+
+#[cfg(not(windows))]
+pub(super) fn shell_open(target: &str) -> Result<(), String> {
+    let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    Command::new(program).arg(target).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Opens `url` as a chromeless "app" window with a Chromium-based browser

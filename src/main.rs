@@ -247,12 +247,21 @@ fn first_word(line: &str) -> String {
     line.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
 }
 
-/// Whether the line opens a multi-line block that a matching `end` closes.
+/// The kind of multi-line block a line opens: "end" for the blocks an `end`
+/// closes, "repeat" for `repeat` (closed by `while(...)`), None otherwise.
+fn block_opened(line: &str) -> Option<&'static str> {
+    match first_word(line).as_str() {
+        "for" | "while" | "if" | "function" | "procedure" | "class" | "try" | "match" => Some("end"),
+        // `enum Name` opens a block; `enum Name a, b` is a whole enum on one line
+        "enum" if line.split_whitespace().count() == 2 => Some("end"),
+        "repeat" => Some("repeat"),
+        _ => None,
+    }
+}
+
+/// Whether the line opens a multi-line block.
 fn is_block_opener(line: &str) -> bool {
-    matches!(
-        first_word(line).as_str(),
-        "for" | "while" | "if" | "function" | "procedure" | "class" | "try"
-    )
+    block_opened(line).is_some()
 }
 
 /// The name a function/procedure/class block defines (its second word).
@@ -269,14 +278,6 @@ fn def_name(block: &str) -> String {
         .collect()
 }
 
-/// +1 for a block opener, -1 for `end`, 0 otherwise -- for tracking nesting.
-fn block_delta(line: &str) -> i32 {
-    match first_word(line).as_str() {
-        "for" | "while" | "if" | "function" | "procedure" | "class" | "try" => 1,
-        "end" => -1,
-        _ => 0,
-    }
-}
 
 /// The first `=` at bracket depth 0 that is a plain assignment (not ==, !=, <=, >=
 /// and not inside a string or brackets).
@@ -564,9 +565,9 @@ fn repl(caps: globw::library::Caps) -> ExitCode {
             continue;
         }
         // read the rest of a multi-line block until its matching `end`
-        if is_block_opener(&block) {
-            let mut depth = 1;
-            while depth > 0 {
+        if let Some(kind) = block_opened(&block) {
+            let mut open = vec![kind];
+            while let Some(&top) = open.last() {
                 eprint!("... ");
                 let _ = io::stderr().flush();
                 let mut cont = String::new();
@@ -575,13 +576,18 @@ fn repl(caps: globw::library::Caps) -> ExitCode {
                     Ok(_) => {}
                 }
                 let cont = cont.trim_end();
-                depth += block_delta(cont);
+                let first = first_word(cont);
+                if first == "end" || (first == "while" && top == "repeat") {
+                    open.pop();
+                } else if let Some(k) = block_opened(cont) {
+                    open.push(k);
+                }
                 block.push('\n');
                 block.push_str(cont);
             }
         }
         let kind = match first_word(&block).as_str() {
-            "function" | "procedure" | "class" => Kind::Def,
+            "function" | "procedure" | "class" | "enum" => Kind::Def,
             _ if is_block_opener(&block) => Kind::Stmt,
             _ => classify(&block),
         };

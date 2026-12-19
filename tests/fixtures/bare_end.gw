@@ -1,0 +1,56 @@
+enum Colore
+    rosso, verde
+end
+variables:
+    i, n as int
+    e as string
+    p as Punto
+class Punto
+    variables:
+        x as int
+    function doppio() as int
+        return self.x * 2
+    end
+end
+function quadrato(v as int) as int
+    return v * v
+end
+procedure saluta(s as string)
+    output("ciao ", s)
+end
+p = new Punto()
+p.x = 21
+output(p.doppio())
+for(i from 1 to 5)
+    if(i mod 2 == 0)
+        output(i, " pari")
+    else if(i == 3)
+        output("tre")
+    else
+        output(i)
+    end
+end
+n = 0
+while(n < 2)
+    n = n + 1
+end loop
+repeat
+    n = n - 1
+while(n > 0)
+try
+    fail "boom"
+catch e
+    output("preso ", e)
+always
+    output("sempre")
+end
+match quadrato(3)
+    when 9
+        if(true)
+            output("nove")
+        end
+    else
+        output("altro")
+end
+saluta("mondo")
+output(Colore.verde)

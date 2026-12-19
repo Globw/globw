@@ -840,6 +840,9 @@ fn find(k: &str) -> Option<&'static Unit> {
 
 /// The closest known name, for a "did you mean" (at most a third of the letters differ).
 fn closest<'a>(k: &str, names: impl Iterator<Item = (&'a str, &'a str)>) -> Option<&'a str> {
+    if k.is_empty() {
+        return None; // an empty name is one letter away from "C" and "F": no guess
+    }
     let mut best: Option<(usize, &str)> = None;
     for (name, nk) in names {
         let d = distance(k, nk);
@@ -970,6 +973,7 @@ mod tests {
     fn refuses_what_does_not_match() {
         assert!(convert(1.0, "metre", "kilogram").unwrap_err().contains("cannot be converted"));
         assert!(unit("furlongz").unwrap_err().contains("did you mean furlong?"));
+        assert!(!unit("").unwrap_err().contains("did you mean"));
         assert!(constant("avogadro").unwrap() > 6e23);
         assert!(constant("speedoflight").is_ok());
     }
