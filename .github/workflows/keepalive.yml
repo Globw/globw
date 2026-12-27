@@ -1,0 +1,30 @@
+# Keeps the online catalogue awake. Supabase pauses a free project after about
+# a week with no requests, and then gwget's catalogue and the ideas form on the
+# site stop working. This reads one row of the public catalogue twice a week:
+# a plain read, nothing is written. The key is the publishable one that gwget
+# itself ships with.
+name: Keep the catalogue awake
+
+on:
+  schedule:
+    - cron: "17 6 * * 1,4"  # Monday and Thursday, 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read one row of the catalogue
+        env:
+          URL: https://rvfoihgzfpcxiemyvljl.supabase.co
+          KEY: sb_publishable_bJN4_EWOPQ7AlR7bYL5nfQ_XTUTEzNr
+        run: |
+          code=$(curl -s -o body.json -w "%{http_code}" --retry 3 --retry-delay 20 \
+            "$URL/rest/v1/libraries_public?select=name&limit=1" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          echo "HTTP $code"
+          cat body.json; echo
+          test "$code" = "200"
