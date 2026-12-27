@@ -32,7 +32,7 @@ default = ["native", "gpu", "jit"]
 native = [
     "dep:minifb", "dep:rusqlite", "dep:tiny_http", "dep:tinyfiledialogs",
     "dep:ureq", "dep:libloading", "dep:rayon", "dep:arboard", "matrixmultiply/threading",
-    "dep:png", "dep:jpeg-decoder", "dep:flate2",
+    "dep:png", "dep:jpeg-decoder", "dep:flate2", "dep:mimalloc",
 ]
 # GPU backend (wgpu): draws the built-in 3D on the GPU when a window opens and a
 # GPU answers (software otherwise), and runs nungw kernels after nungw.gpu(true).
@@ -64,6 +64,8 @@ sha2 = "0.10.8"
 uuid = { version = "1.11.0", features = ["v4"] }
 ttf-parser = "0.25.1"
 web-time = "1.1.0"
+# a fast hash for dictionaries and sets, still seeded at random (no hash flooding)
+foldhash = "0.2"
 # native-only, enabled by the `native` feature
 minifb = { version = "0.29", optional = true }
 rusqlite = { version = "0.32.1", features = ["bundled"], optional = true }
@@ -74,6 +76,8 @@ libloading = { version = "0.8.6", optional = true }
 arboard = { version = "3.4", optional = true, default-features = false }
 rayon = { version = "1.10.0", optional = true }
 libffi = { version = "3.2.0", optional = true }
+# a faster memory allocator than the system one (Windows above all)
+mimalloc = { version = "0.1", optional = true, default-features = false }
 # GPU backend, enabled by the `gpu` feature
 wgpu = { version = "30.0.1", optional = true }
 pollster = { version = "0.4.0", optional = true }

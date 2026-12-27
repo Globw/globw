@@ -155,13 +155,15 @@ jobs:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
 
-      # The release notes: this version's section of CHANGELOG.md (from its "## x.y.z"
-      # heading to the next one).
+      # The release notes: release-notes/x.y.z.md when there is one (a short summary),
+      # otherwise this version's section of CHANGELOG.md (from its "## x.y.z" heading
+      # to the next one).
       - name: Release notes
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           v="${GITHUB_REF_NAME#v}"
+          if [ -s "release-notes/$v.md" ]; then cp "release-notes/$v.md" release-notes.md; exit 0; fi
           awk -v v="$v" 'index($0, "## " v " ")==1 || $0=="## " v {f=1; next} f && /^## /{exit} f' CHANGELOG.md > release-notes.md
           test -s release-notes.md || echo "See CHANGELOG.md." > release-notes.md
 

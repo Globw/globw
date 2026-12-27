@@ -194,6 +194,50 @@ pub struct ClassInfo {
     pub fields: Vec<(String, Type)>,
     /// method name -> subprogram index, inherited methods included, overrides resolved
     pub methods: Vec<(String, usize)>,
+    /// the hidden method that gives the fields their declared first values
+    /// (`x as int = 3`), inherited ones first; run by `new` before the constructor
+    pub init: Option<usize>,
+}
+
+/// A copy of the type tables, which live in thread-local storage: a thread
+/// that runs compiled code (`task.map` on many cores) installs one, so that
+/// printing an object or a type there finds its class and field names.
+#[derive(Clone, Default)]
+pub struct Tables {
+    types: Vec<Type>,
+    named: Vec<String>,
+    classes: Vec<ClassInfo>,
+    method_slots: Vec<String>,
+    method_targets: Vec<i32>,
+    funcs: Vec<(Vec<Type>, Option<Type>)>,
+    tuples: Vec<Vec<Type>>,
+    enums: Vec<(String, Vec<String>)>,
+}
+
+impl Tables {
+    pub fn current() -> Tables {
+        Tables {
+            types: TYPES.with(|t| t.borrow().clone()),
+            named: NAMED.with(|t| t.borrow().clone()),
+            classes: CLASSES.with(|t| t.borrow().clone()),
+            method_slots: METHOD_SLOTS.with(|t| t.borrow().clone()),
+            method_targets: METHOD_TARGETS.with(|t| t.borrow().clone()),
+            funcs: FUNCS.with(|t| t.borrow().clone()),
+            tuples: TUPLES.with(|t| t.borrow().clone()),
+            enums: ENUMS.with(|t| t.borrow().clone()),
+        }
+    }
+
+    pub fn install(&self) {
+        TYPES.with(|t| t.borrow_mut().clone_from(&self.types));
+        NAMED.with(|t| t.borrow_mut().clone_from(&self.named));
+        CLASSES.with(|t| t.borrow_mut().clone_from(&self.classes));
+        METHOD_SLOTS.with(|t| t.borrow_mut().clone_from(&self.method_slots));
+        METHOD_TARGETS.with(|t| t.borrow_mut().clone_from(&self.method_targets));
+        FUNCS.with(|t| t.borrow_mut().clone_from(&self.funcs));
+        TUPLES.with(|t| t.borrow_mut().clone_from(&self.tuples));
+        ENUMS.with(|t| t.borrow_mut().clone_from(&self.enums));
+    }
 }
 
 /// Interns a class name written in a declaration, giving it a stable id.
@@ -293,7 +337,38 @@ pub fn class_field_kinds(id: u16) -> Vec<u8> {
     })
 }
 
+/// Can a value of this type hold an object (directly, or inside lists,
+/// dictionaries or tuples)? Unknown shapes answer yes, to stay on the safe side.
+fn holds_objects(t: Type, depth: u32) -> bool {
+    if depth > 16 {
+        return true;
+    }
+    match t {
+        Type::Object(_) | Type::Named(_) | Type::Unknown | Type::None => true,
+        Type::ListOf(id) => holds_objects(resolve(id), depth + 1),
+        Type::Dict(_, id) => holds_objects(resolve(id), depth + 1),
+        Type::Tuple(_) => match tuple_parts(t) {
+            Some(parts) => parts.into_iter().any(|p| holds_objects(p, depth + 1)),
+            None => true,
+        },
+        _ => false,
+    }
+}
+
+/// Can the program's values form a cycle? Lists, dictionaries and matrices
+/// cannot hold themselves (their element type is always a smaller type), so a
+/// cycle must pass through an object field that can hold an object. Without
+/// such a field anywhere, the cycle collector has nothing to do.
+pub fn classes_may_cycle() -> bool {
+    CLASSES.with(|t| t.borrow().iter().any(|c| c.fields.iter().any(|(_, ty)| holds_objects(*ty, 0))))
+}
+
 /// The subprogram index of a method of a class, or None.
+/// The subprogram that gives a new object's fields their first values, if any.
+pub fn class_init(id: u16) -> Option<usize> {
+    CLASSES.with(|t| t.borrow()[id as usize].init)
+}
+
 pub fn class_method(id: u16, method: &str) -> Option<usize> {
     CLASSES.with(|t| {
         let c = &t.borrow()[id as usize];
@@ -482,7 +557,7 @@ pub enum TExprKind {
         cond: Option<Box<TExpr>>,
     },
     /// makes an object of a class and runs its constructor (if any)
-    New { class: u16, ctor: Option<usize>, args: Vec<TExpr> },
+    New { class: u16, init: Option<usize>, ctor: Option<usize>, args: Vec<TExpr> },
     /// the value of a field of an object: `object.field`
     GetField(Box<TExpr>, usize),
     /// a virtual method call dispatched on the runtime class of `args[0]` (self)

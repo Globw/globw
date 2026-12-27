@@ -148,7 +148,7 @@ fn fuse_children(mut e: TExpr) -> TExpr {
         Builtin(b, args) => Builtin(b, args.into_iter().map(fuse).collect()),
         Call(i, args) => Call(i, args.into_iter().map(fuse).collect()),
         VCall { slot, args } => VCall { slot, args: args.into_iter().map(fuse).collect() },
-        New { class, ctor, args } => New { class, ctor, args: args.into_iter().map(fuse).collect() },
+        New { class, init, ctor, args } => New { class, init, ctor, args: args.into_iter().map(fuse).collect() },
         Elem(p, idx) => Elem(p, idx.into_iter().map(fuse).collect()),
         Index(a, k) => Index(Box::new(fuse(*a)), Box::new(fuse(*k))),
         Length(a) => Length(Box::new(fuse(*a))),
@@ -736,6 +736,11 @@ impl<'p> Checker<'p> {
             let check = base(TExprKind::IsNone(Box::new(other)), Bool, pos);
             return if op == NotEq { base(TExprKind::Not(Box::new(check)), Bool, pos) } else { check };
         }
+        // two objects: the same object? (`a == b` is identity, as in "is it this one")
+        if matches!(op, Eq | NotEq) && matches!(a.ty, Type::Object(_)) && matches!(b.ty, Type::Object(_)) {
+            let same = base(TExprKind::Builtin(crate::builtins::Builtin::Same, vec![a, b]), Bool, pos);
+            return if op == NotEq { base(TExprKind::Not(Box::new(same)), Bool, pos) } else { same };
+        }
         // operators on grids become calls to the grid engine
         if a.ty == Type::Grid || b.ty == Type::Grid {
             return self.grid_binary(op, a, b, pos);
@@ -777,9 +782,15 @@ impl<'p> Checker<'p> {
             (Type::Unknown, _) | (_, Type::Unknown) => return unknown(pos),
             (x, y) => {
                 let collection = if x.base().is_none() { x } else { y };
+                // an object or a function has no elements to pick: the hint is
+                // about what can be compared instead
+                let hint = match collection {
+                    Type::Object(_) | Type::Named(_) => "compare their fields, like a.id == b.id",
+                    Type::Func(_) | Type::None => "compare simple values (numbers, text, true/false)",
+                    _ => "use one element, like v[i]",
+                };
                 self.report(
-                    Error::new(pos, format!("cannot use {} on {}", symbol(op), collection.name()))
-                        .with_hint("use one element, like v[i]"),
+                    Error::new(pos, format!("cannot use {} on {}", symbol(op), collection.name())).with_hint(hint),
                 );
                 return unknown(pos);
             }
@@ -1009,7 +1020,7 @@ impl<'p> Checker<'p> {
                 unknown(pos)
             }
             "transform" | "keep" | "reduce" => self.hof(name, args, pos),
-            _ => match crate::builtins::lookup(name) {
+            _ => match self.builtin_for(name) {
                 Some(b) => self.builtin_call(b, args, pos, true),
                 None => self.call(name, args, pos, true),
             },

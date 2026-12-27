@@ -2,6 +2,57 @@
 
 ## 0.1.8 — unreleased
 
+- **A first value in the declaration**: `count as int = 0`. With several names
+  the values go in order, `a, b as int = 10, 2`, or one value for all,
+  `x, y, z as float = 0`. Checked like any assignment before running.
+- **Fields with a first value**: `legs as int = 4` inside a class. Every new
+  object gets the values before its constructor runs, the parent's fields first.
+- **`gw fix`** rewrites a program written for the old standard library:
+  `circle.circumference(r)` becomes `geom.circle_circumference(r)`,
+  `furlong.si(x)` becomes `units.convert(x, "furlong", "metre")`, and the
+  import lines follow. Strings, comments and the program's own modules are
+  left alone; what cannot be rewritten is listed with its line. Checked on
+  every moved function: 1701 calls rewritten, all of them run as before.
+- **`gw --profile` shows where the time goes**: for each function the calls,
+  its own time and its time with what it calls, then the slowest lines with
+  their text. It samples instead of timing every instruction, so the program
+  runs almost at full speed and a long built-in call is charged to its line.
+  It used to count opcodes only.
+- **Faster strings, objects and dictionaries** (interpreter, measured on the
+  benchmarks): text building about 1.9x, making objects about 1.6x,
+  dictionaries about 1.15x. A faster memory allocator (mimalloc) in the native
+  build, one allocation instead of two for each new string, and a faster hash
+  for dictionary keys, still seeded at random so it cannot be flooded.
+- **Built-in names can be reused**: a variable called `count` or a function
+  called `sum` is now allowed, and the program's own definition wins (its
+  modules still get the built-in). Only the core statements (`input`, `output`,
+  `length`, `append`, `remove`, `transform`, `keep`, `reduce`) stay reserved.
+  From 1.0 new built-ins go into modules only.
+- **`a == b` on two objects** tells whether they are the same object; `!=` the
+  opposite (it was an error).
+- The error for a `variables:` block in the wrong place now says the order:
+  `global variables:`, `variables:`, classes and functions, statements.
+- The spec has a new section, **Stability**: what Globw 1.0 will promise.
+- **`task.map(f, list)` runs on every core**: each core gets its own copy of
+  the program and a part of the list, and the results come back in order (what
+  `f` prints too). Counting primes in 32 blocks: 14.7 s on one core, 1.6 s on
+  16. `task.workers(n)` chooses how many cores; the threads are reused.
+- **Cycles of objects are freed.** Reference counting could not free objects
+  that point at each other (`a.next = b`, `b.next = a`): a program making such
+  pairs in a loop grew without end (1 million pairs: 487 MB). A cycle collector
+  now finds them the way CPython does (same pairs: under 70 MB, flat). It runs
+  only in programs with a class that has a field able to hold an object, since
+  only those can make cycles, so the others pay nothing.
+- Fix: comparing two objects with `==` or `!=` hinted at `v[i]`; it now
+  suggests comparing a field.
+- **Hints for habits from other languages**: `%` says to write `mod`, `len`
+  `length`, `exit` `stop()`, `average`/`mean` `stats.mean`, and
+  `append(value, list)` that the list goes first.
+- Fix: the hint for the old `light.speed` gave metres per second; it was
+  kilometres per second (`constants.value("speed_of_light") / 1000`).
+- Fix: `gw fmt` indented a `variables:` block that came right after
+  `global variables:`, and the program no longer compiled.
+
 - **A plain `end` closes any block.** `if`, `for`, `while`, `function`,
   `procedure`, `class`, `enum`, `try` and `match` can all end with `end`; the
   long forms (`end if`, `end loop`, ...) still work and are still checked, so

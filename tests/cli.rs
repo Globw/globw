@@ -422,14 +422,41 @@ fn constant_expressions_are_folded() {
         "variables:\n    x, i as int\nx = 0\nfor(i from 1 to 10)\n    x = (5 + 2) * (5 - 4)\nend loop\noutput(x)\n",
     )
     .unwrap();
-    let (code, stdout, stderr) = globw(&["--profile", prog.to_str().unwrap()]);
+    let (code, stdout, stderr) = globw(&["--bytecode", prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert!(
+        !stdout.contains("MulI") && !stdout.contains("AddIImm") && !stdout.contains("SubIImm"),
+        "the constant expression was not folded:\n{}",
+        stdout
+    );
+    let (code, stdout, stderr) = globw(&[prog.to_str().unwrap()]);
     assert_eq!(code, 0, "{}", stderr);
     assert_eq!(stdout, "7\n");
-    assert!(
-        !stderr.contains("MulI") && !stderr.contains("AddIImm") && !stderr.contains("SubIImm"),
-        "the constant expression was not folded:\n{}",
-        stderr
-    );
+}
+
+#[test]
+fn profile_shows_functions_calls_and_lines() {
+    let dir = std::env::temp_dir().join("globw_profile_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let prog = dir.join("p.gw");
+    std::fs::write(
+        &prog,
+        "variables:\n    i, s as int = 0\n\nfunction fib(n as int) as int\n    if(n < 2)\n        return n\n    end\n    return fib(n - 1) + fib(n - 2)\nend\n\nfunction quick(n as int) as int\n    return n * 2\nend\n\nfor(i from 1 to 100)\n    s = s + quick(i)\nend\noutput(fib(22), \" \", s)\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = globw(&["--profile", prog.to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    // the program's own output is untouched; the profile goes to stderr
+    assert_eq!(stdout, "17711 10100\n");
+    let row = |name: &str| stderr.lines().find(|l| l.starts_with(name)).unwrap_or_else(|| panic!("no {} row:\n{}", name, stderr)).to_string();
+    // calls are counted exactly: fib(22) makes 57313 calls
+    assert!(row("fib ").split_whitespace().nth(1) == Some("57313"), "{}", stderr);
+    assert!(row("quick ").split_whitespace().nth(1) == Some("100"), "{}", stderr);
+    assert!(row("(main program)").contains(" 1 "), "{}", stderr);
+    // fib's recursive line is where the time goes
+    let slow = stderr.split("slowest lines").nth(1).unwrap();
+    let first = slow.lines().find(|l| !l.trim().is_empty()).unwrap();
+    assert!(first.contains("fib(n - 1) + fib(n - 2)") || first.contains("if(n < 2)"), "{}", stderr);
 }
 
 #[test]
@@ -1746,6 +1773,61 @@ fn old_standard_library_names_say_the_new_ones() {
 }
 
 #[test]
+fn cycle_collector_keeps_everything_in_use() {
+    // live cycles in a global, a list in a field, a dictionary, a list and the
+    // locals of a deep recursion, while hundreds of thousands of garbage cycles
+    // make the collector run many times; with the JIT too
+    for jit in [false, true] {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_gw"));
+        cmd.arg("tests/fixtures/cycles.gw");
+        if jit {
+            cmd.env("GLOBW_JIT", "1");
+        }
+        let out = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(stdout, "5050\n15\n15\n1455\n");
+    }
+}
+
+#[test]
+fn task_map_runs_on_many_cores_in_order() {
+    let (code, stdout, stderr) = globw(&["tests/fixtures/task_map.gw"]);
+    assert_eq!(code, 2, "the last call must fail:\n{}", stderr);
+    assert_eq!(stdout, "1000 3 3000000\nxa\nxb\nxc\nxd\nxe\nA! B! C! D! E!\n[0.5, 1.0, 1.5]\n");
+    assert!(stderr.contains("task.map: element 70: seventy is not allowed"), "{}", stderr);
+    let dir = std::env::temp_dir().join("globw_task_map_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("p.gw"),
+        "import task\nvariables:\n    r as list of int\nfunction s(t as string) as int\n    return length(t)\nend\nr = task.map(s, [1, 2])\n",
+    )
+    .unwrap();
+    let (code, _, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("each element of the list is an int, but the function takes a string"), "{}", stderr);
+}
+
+#[test]
+fn builtin_names_can_be_reused_and_objects_compare_by_identity() {
+    let dir = std::env::temp_dir().join("globw_shadow_test");
+    std::fs::create_dir_all(dir.join("libs")).unwrap();
+    std::fs::write(dir.join("libs").join("helper.gw"), "function total(l as list of int) as int\n    return sum(l)\nend\n").unwrap();
+    std::fs::write(
+        dir.join("p.gw"),
+        "import helper\nvariables:\n    count as int = 5\n    a, b, c as Box\nclass Box\n    variables:\n        v as int\nend\nfunction sum(x as int, y as int) as int\n    return x * 100 + y\nend\noutput(sum(2, 3))\noutput(count + 1)\noutput(helper.total([1, 2, 3]))\na = new Box()\nb = new Box()\nc = a\noutput(a == b, \" \", a == c, \" \", a != b)\n",
+    )
+    .unwrap();
+    let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(stdout, "203\n6\n6\nfalse true true\n");
+    std::fs::write(dir.join("r.gw"), "variables:\n    output as int\n").unwrap();
+    let (code, _, stderr) = globw(&[dir.join("r.gw").to_str().unwrap()]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("\"output\" is a built-in name"), "{}", stderr);
+}
+
+#[test]
 fn bare_end_closes_any_block() {
     // every kind of block closed by a plain `end`, mixed with `end loop`
     let (code, stdout, stderr) = globw(&["tests/fixtures/bare_end.gw"]);
@@ -1772,4 +1854,88 @@ fn import_jit_is_found() {
     std::fs::write(dir.join("p.gw"), "import jit\nvariables:\n    i, s as int\ns = 0\nfor(i from 1 to 1000)\n    s = s + i\nend\noutput(s)\n").unwrap();
     let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
     assert_eq!((code, stdout.as_str()), (0, "500500\n"), "{}", stderr);
+}
+
+#[test]
+fn declarations_can_give_first_values() {
+    let dir = std::env::temp_dir().join("globw_decl_values_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |src: &str| {
+        std::fs::write(dir.join("p.gw"), src).unwrap();
+        globw(&[dir.join("p.gw").to_str().unwrap()])
+    };
+    let src = "global variables:\n    c as int = 100\nvariables:\n    a, b as int = 10, 2\n    x, y as float = 1.5\n    \
+        s as string = \"hi\"\n    v as list of int = [6, 7]\n    t as int = a + b\n\
+        function f() as int\n    variables:\n        k as int = 3\n    return k * c\nend\n\
+        output(a, \" \", b, \" \", x + y, \" \", s, \" \", v, \" \", t, \" \", f())\n";
+    let (code, stdout, stderr) = run(src);
+    assert_eq!((code, stdout.as_str()), (0, "10 2 3.0 hi [6, 7] 12 300\n"), "{}", stderr);
+    let (_, _, stderr) = run("variables:\n    a, b as int = 1, 2, 3\noutput(a)\n");
+    assert!(stderr.contains("2 variables, 3 values"), "{}", stderr);
+    let (_, _, stderr) = run("variables:\n    a as int = \"x\"\noutput(a)\n");
+    assert!(stderr.contains("is an int, but here it gets a string"), "{}", stderr);
+}
+
+#[test]
+fn fmt_keeps_variables_after_global_variables() {
+    let src = "global variables:\n    c as int\nvariables:\n    a as int = 1\noutput(a)\n";
+    let (code, stdout, _) = globw_stdin(&["fmt"], src);
+    assert_eq!((code, stdout.as_str()), (0, src));
+}
+
+#[test]
+fn fix_rewrites_old_standard_library_names() {
+    let src = "import circle, furlong, phi\nvariables:\n    r as float = 2\noutput(circle.circumference(r), \" \", furlong.si(1.0), \" \", phi.value())\n' circle.area(r) stays in comments\n";
+    let (code, stdout, stderr) = globw_stdin(&["fix"], src);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(
+        stdout,
+        "import geom, units, constants\nvariables:\n    r as float = 2\noutput(geom.circle_circumference(r), \" \", units.convert(1.0, \"furlong\", \"metre\"), \" \", constants.value(\"golden_ratio\"))\n' circle.area(r) stays in comments\n"
+    );
+    assert!(stderr.is_empty(), "{}", stderr);
+    // the rewritten program runs
+    let dir = std::env::temp_dir().join("globw_fix_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.gw"), src).unwrap();
+    let (code, stdout, _) = globw(&["fix", dir.join("p.gw").to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(stdout.starts_with("fixed"), "{}", stdout);
+    let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
+    assert_eq!((code, stdout.as_str()), (0, "12.566370614359172 201.168 1.618033988749895\n"), "{}", stderr);
+    // a removed function is reported with its line and left as it is
+    let (_, stdout, stderr) = globw_stdin(&["fix"], "import spongebob\noutput(spongebob.mock(\"a\"))\n");
+    assert_eq!(stdout, "import spongebob\noutput(spongebob.mock(\"a\"))\n");
+    assert!(stderr.contains("<stdin>:2:") && stderr.contains("removed"), "{}", stderr);
+}
+
+#[test]
+fn hints_for_habits_from_other_languages() {
+    let dir = std::env::temp_dir().join("globw_python_hints_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let check = |src: &str| {
+        std::fs::write(dir.join("p.gw"), src).unwrap();
+        globw(&["--check", dir.join("p.gw").to_str().unwrap()]).2
+    };
+    let decl = "variables:\n    v as list of int\n    a as int\n";
+    assert!(check(&format!("{decl}a = 7 % 2\n")).contains("written mod"));
+    assert!(check(&format!("{decl}output(len(v))\n")).contains("length(x)"));
+    assert!(check(&format!("{decl}exit()\n")).contains("stop()"));
+    assert!(check(&format!("{decl}output(average(v))\n")).contains("stats.mean"));
+    assert!(check(&format!("{decl}append(3, v)\n")).contains("the list goes first"));
+}
+
+#[test]
+fn class_fields_get_their_first_values() {
+    let dir = std::env::temp_dir().join("globw_field_values_test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = "variables:\n    a as Animal\n    d as Dog\nclass Animal\n    variables:\n        legs as int = 4\n        tags as list of string = [\"born\"]\nend\n\
+        class Dog is Animal\n    variables:\n        x, y as int = 1, 2\n    procedure new(n as int)\n        output(\"in new: \", self.legs, \" \", self.x)\n        self.y = n\n    end\nend\n\
+        a = new Animal()\nappend(a.tags, \"x\")\nd = new Dog(9)\noutput(a)\noutput(d)\n";
+    std::fs::write(dir.join("p.gw"), src).unwrap();
+    let (code, stdout, stderr) = globw(&[dir.join("p.gw").to_str().unwrap()]);
+    assert_eq!(code, 0, "{}", stderr);
+    assert_eq!(
+        stdout,
+        "in new: 4 1\nAnimal(legs=4, tags=['born', 'x'])\nDog(legs=4, tags=['born'], x=1, y=9)\n"
+    );
 }

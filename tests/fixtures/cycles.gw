@@ -1,0 +1,101 @@
+' The cycle collector frees groups of objects that point at each other, and
+' never anything still in use: this keeps live cycles in every kind of place
+' while making a great deal of garbage, then checks that everything is intact.
+variables:
+    ring, a, b as Node
+    kept as list of Node
+    table as dict of string to Node
+    i, total as int = 0
+
+class Node
+    variables:
+        id as int
+        next as Node
+        kids as list of Node
+end
+
+' makes `n` cycles that nothing keeps: garbage for the collector
+procedure litter(n as int)
+    variables:
+        x, y as Node
+        k as int
+    for(k from 1 to n)
+        x = new Node()
+        y = new Node()
+        x.next = y
+        y.next = x
+        append(x.kids, y)
+    end
+end
+
+' a ring of `n` nodes: 1 -> 2 -> ... -> n -> 1
+function make_ring(n as int) as Node
+    variables:
+        first, last, c as Node
+        k as int
+    first = new Node()
+    first.id = 1
+    last = first
+    for(k from 2 to n)
+        c = new Node()
+        c.id = k
+        last.next = c
+        last = c
+    end
+    last.next = first
+    return first
+end
+
+' sums a ring, walking it from `r`
+function ring_sum(r as Node) as int
+    variables:
+        c as Node
+        s as int = 0
+    c = r
+    repeat
+        s = s + c.id
+        c = c.next
+    while(c.id != r.id)
+    return s
+end
+
+' a live cycle only in this call's local variables, while litter runs below it
+function deep(level as int) as int
+    variables:
+        mine as Node
+    mine = make_ring(10)
+    if(level > 0)
+        litter(3000)
+        return deep(level - 1) + ring_sum(mine)
+    end
+    litter(3000)
+    return ring_sum(mine)
+end
+
+ring = make_ring(100)
+' a node whose only owner is the list inside another node's field
+a = new Node()
+a.id = 7
+b = new Node()
+b.id = 8
+append(a.kids, b)
+b.next = a
+b = new Node()
+' a cycle kept only through a dictionary
+table["x"] = make_ring(5)
+' cycles kept only through a list
+for(i from 1 to 50)
+    append(kept, make_ring(3))
+end
+
+litter(200000)
+total = deep(20)
+litter(200000)
+
+output(ring_sum(ring))
+output(a.kids[1].id + a.kids[1].next.id)
+output(ring_sum(table["x"]))
+for(i from 1 to length(kept))
+    total = total + ring_sum(kept[i])
+end
+output(total)

@@ -589,6 +589,10 @@ impl Scanner {
             (']', _) => (Tok::RBracket, 1),
             (',', _) => (Tok::Comma, 1),
             ('.', _) => (Tok::Dot, 1),
+            ('%', _) => {
+                return Err(Error::new(Pos::new(line, col, 1), "invalid character '%'")
+                    .with_hint("the remainder of a division is written mod: 7 mod 2"))
+            }
             _ => return Err(Error::new(Pos::new(line, col, 1), format!("invalid character '{}'", c))),
         };
         self.push(tok, line, col, len);
@@ -709,6 +713,7 @@ mod tests {
         assert_eq!(msg("\"abc"), "unterminated string");
         assert_eq!(msg("end x"), "end can stand alone, or be followed by if, loop, function, procedure, class, enum, try or match");
         assert_eq!(msg("a # b"), "invalid character '#'");
+        assert_eq!(tokenize("a % b").unwrap_err().hint.as_deref(), Some("the remainder of a division is written mod: 7 mod 2"));
         assert_eq!(msg("a <> b"), "invalid operator <>");
         assert_eq!(msg("99999999999999999999"), "integer too large");
         assert_eq!(tokenize("a <> b").unwrap_err().hint.as_deref(), Some("\"not equal\" is written !="));

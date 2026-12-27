@@ -745,7 +745,14 @@ impl<'p> Checker<'p> {
                 let second = self.expr(&args[1]);
                 let Some(element) = list_elem(list.ty) else {
                     if list.ty != Type::Unknown {
-                        self.report(Error::new(list.pos, format!("{} works only with lists (declared with list of)", name)));
+                        let e = Error::new(list.pos, format!("{} works only with lists (declared with list of)", name));
+                        // `append(value, list)`: the order of other languages
+                        let e = if name == "append" && list_elem(second.ty).is_some() {
+                            e.with_hint("the list goes first: append(list, value)")
+                        } else {
+                            e
+                        };
+                        self.report(e);
                     }
                     return None;
                 };
@@ -790,8 +797,8 @@ impl<'p> Checker<'p> {
                 ));
                 None
             }
-            _ if crate::builtins::lookup(name).is_some() => {
-                let b = crate::builtins::lookup(name).expect("checked above");
+            _ if self.builtin_for(name).is_some() => {
+                let b = self.builtin_for(name).expect("checked above");
                 let call = self.builtin_call(b, args, pos, false);
                 match call.kind {
                     // fuse any grid expression in argument position (e.g. a reduction

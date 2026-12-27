@@ -14,7 +14,7 @@ use wide::f64x4;
 use crate::builtins::{Builtin, CheckError, Checked};
 use crate::tir::BaseType::{Bool, Int, Real, Str};
 use crate::tir::{fits, join, list_elem, list_of, resolve, BaseType, Type};
-use crate::vm::{display, format_real, missing_key, Dict, Key as DictKey, Value};
+use crate::vm::{display, display_str, format_real, missing_key, Dict, Key as DictKey, Value};
 
 // Messages for modules that need a desktop OS and are off in the wasm playground.
 #[cfg(not(feature = "native"))]
@@ -162,6 +162,27 @@ pub fn check(b: Builtin, a: &[Type]) -> Result<Checked, CheckError> {
                 (Type::Base(Int | Real | Str | Bool), Type::Base(Str)) => ok(none(2), Type::Base(Str)),
                 (_, Type::Base(Str)) => other("format works with a number, a text or a bool, like format(price, \".2\")"),
                 _ => other("format needs the format as text, like format(x, \".2\")"),
+            }
+        }
+        TaskMap => {
+            arity(2)?;
+            let usage = "task.map needs a function of one simple value and a list, like task.map(square, numbers)";
+            let Some((params, ret)) = crate::tir::func_parts(a[0]) else { return other(usage) };
+            let (Some(p), Some(Type::Base(r))) = (params.first().copied(), ret) else {
+                return other("task.map needs a function that gives back a number, a text or a bool");
+            };
+            let Type::Base(pb) = p else { return other("task.map: the function must take one number, text or bool") };
+            if params.len() != 1 {
+                return other("task.map: the function must take exactly one value (each element of the list)");
+            }
+            match a[1] {
+                Type::List(Some(e)) if e == pb || (e == Int && pb == Real) => ok(none(2), Type::List(Some(r))),
+                Type::List(Some(e)) => other(&format!(
+                    "task.map: each element of the list is {}, but the function takes {}",
+                    e.name(),
+                    pb.name()
+                )),
+                _ => other(usage),
             }
         }
         TaskSpawn => {
@@ -6716,9 +6737,14 @@ pub fn call(b: Builtin, args: &[Value]) -> Result<Value, String> {
             },
             v => Value::Real(real(v)),
         },
-        ToText => string(display(&args[0])),
+        ToText => Value::Str(display_str(&args[0])),
         Format => string(format_value(&args[0], text(&args[1]))?),
         EnumText => string(enum_text(&args[0], &args[1])),
+        Same => Value::Bool(match (&args[0], &args[1]) {
+            (Value::Object(a), Value::Object(b)) => Rc::ptr_eq(a, b),
+            (Value::Null, Value::Null) => true,
+            _ => false,
+        }),
         Char => {
             let n = int(&args[0]);
             let c = u32::try_from(n)

@@ -46,7 +46,7 @@ output(double(n))
 - **Keywords are lowercase only**: `if`, `else`, `end`, `end if`, `while`, `for`, `from`, `to`, `step`, `repeat`, `end loop`, `function`, `end function`, `procedure`, `end procedure`, `return`, `global`, `break`, `continue`, `try`, `catch`, `always`, `fail`, `gives`, `and`, `or`, `not`, `div`, `mod`, `true`, `false`. `import`, `lazy` (at the start of a line) and `in` (in `for`) are keywords only where they are used that way.
   The same word in another case (`IF`, `If`) is not a keyword. It is treated as a name, and the resulting error suggests the lowercase form.
 - **Declarations**: `variables:`, `as`, `of` and the type names `int`, `float`, `string`, `bool` are written in lowercase, exactly like that.
-- **Built-in procedures and functions** are lowercase too (`input`, `output`, `length`, `window`, `rect`…). All keywords and built-in names are reserved: they cannot name variables or functions.
+- **Built-in procedures and functions** are lowercase too (`input`, `output`, `length`, `window`, `rect`…). Keywords and the core statements (`input`, `output`, `length`, `append`, `remove`, `transform`, `keep`, `reduce`) are reserved. The other built-in names can be reused for a variable or a function of the program: its own definition then wins (a program with its own `sum` function calls that one, while its modules still get the built-in).
 - **Identifiers**: letters (accented letters included), digits and `_`. They cannot start with a digit. They are case-sensitive.
 - **Literals**: integers `42`, reals `3.14`, reals in scientific notation `6.022e23`, `1.989e30`, `1e-10` (the `e`/`E` exponent makes it a real), strings `"text"` (escapes `\"`, `\\`, `\n`), booleans `true` / `false`.
 - **Compound assignment**: `x += e`, `x -= e`, `x *= e`, `x /= e` are short for `x = x + e` and so on, and work on an indexed target too (`nums[i] += 1`). As with `/`, `x /= e` produces a real, so it only fits a `float` variable (use `div` for integers).
@@ -68,8 +68,8 @@ global variables:
 
 variables:
     price as float
-    quantity, discount as int
-    name as string
+    quantity, discount as int = 1, 0
+    name as string = "Anna"
     ok as bool
     grades as int[10]
     grid as float[3, 4]
@@ -79,6 +79,7 @@ variables:
 ```
 
 - `variables:` stands alone on its line. Each following line, **indented** more than the line where the block starts (the one with `variables:` or `global variables:`), declares one or more variables (separated by commas) and their type after `as`. The block ends at the first line that is not indented more, or that is not a declaration (an indented `x = 1` is simply the first statement). For indentation a tab counts as moving to the next multiple of 4 columns.
+- **A first value** can follow the type: `count as int = 0`, `name as string = "Anna"`, `grades as list of int = [6, 7, 8]`. With several names the values go in the same order (`a, b as int = 10, 2` gives `a` 10 and `b` 2), and a single value goes to all of them (`x, y, z as float = 0`). Any other number of values is an error. The values are given when the scope starts, top to bottom, so a value may use a variable declared above it (`total as int = a + b`). Class fields can have one too (§6.13).
 - Every variable used must be declared. A scope may have several `variables:` blocks, all at its top.
 - `T[N]` is an array of N elements, where N is an integer literal > 0. An array or matrix can be as big as the memory allows (each side of a matrix up to 4,294,967,295); one that does not fit gives a run-time error at its declaration. `T[N, M]` is an N×M matrix. `list of T` is a dynamic list, initially empty. `dict of K to V` is a dictionary, initially empty.
 - `global variables:` (only at the very start of the program) makes those variables visible everywhere, functions included. The main program's own variables are **not** visible inside functions.
@@ -121,6 +122,7 @@ end if
 ```
 
 - `none` is written where an object or function value is expected; test it with `== none` and `!= none`.
+- `a == b` on two objects tells whether they are **the same object** (not two objects with equal fields); `!=` is the opposite. Walking a ring of nodes: `repeat` … `c = c.next` … `while(c != first)`.
 - An object field of object type starts as `none` until it is set, so a chain of objects (a linked list, a tree) ends at `none`.
 - Using `none` as if it were an object (a field or method) is a run-time error: `this object has no value (it is none)`. A `try` can catch it.
 - Numbers, booleans, strings, lists and dictionaries are never `none`: they always have a value (lists and dictionaries start empty).
@@ -585,6 +587,8 @@ A file that cannot be read or written is a run-time error that names it.
 | `stop()` | procedure | ends the program at once (the window, if any, closes) |
 
 All these names are reserved like the other built-ins. Globw does not provide Python's `map` and `filter` under those names — use a comprehension or a lambda (§6.15). Sets (§6.11), tuples (§6.16), classes (§6.13) and functions as values, including lambdas (§6.15), are all part of Globw.
+
+**Programs written before 0.1.8.** The standard library was put in order in 0.1.8: the small modules with one or two functions each were gathered by subject, and the one-unit and one-constant modules became `units.convert` and `constants.value`. An old name is an error that says what to write now, and **`gw fix program.gw`** rewrites the program by itself: `circle.circumference(r)` becomes `geom.circle_circumference(r)`, `furlong.si(x)` becomes `units.convert(x, "furlong", "metre")`, `phi.value()` becomes `constants.value("golden_ratio")`, and the `import` lines follow. Strings and comments are left as they are, and so is a module of the program's own with an old name (`circle.gw` next to it or in `libs/`). What cannot be rewritten, like a function of a removed module, is listed with its line and left for you.
 
 ### 6.12 Modules and imports
 
@@ -1072,6 +1076,35 @@ producer and a consumer task hand work back and forth). `task.has(ch)` checks fo
 waiting value without blocking. Channels carry text, so send numbers with `to_text` and
 read them back with `to_float` / `to_int`.
 
+**Work on every core: `task.map`.** The tasks above take turns on one core. For
+work that can be split, `task.map(f, items)` runs the function `f` on every element
+of the list `items` on all the cores at once, and returns the list of results in the
+same order:
+
+```
+import task
+variables:
+    blocks, counts as list of int
+function primes_in(k as int) as int
+    ' ... a long computation on block k ...
+end
+blocks = [0, 1, 2, 3, 4, 5, 6, 7]
+counts = task.map(primes_in, blocks)
+```
+
+- `f` takes one number, text or bool and gives back one; `items` is a list of
+  values of that type.
+- Each core runs its own copy of the program, so nothing is shared and nothing can
+  clash: `f` sees the simple global variables (numbers, texts, bools) as they were
+  at the call, and its changes to them stay in its copy. Lists, dictionaries and
+  objects of the program are not visible to it, and neither are windows or the
+  state of modules like `pylib`.
+- What `f` prints comes out in the order of the list, after the call.
+- An error in `f` stops the call and names the element: `task.map: element 70: ...`.
+- `task.workers(n)` sets how many cores it uses (`0`, the default, means all of
+  them). The threads are kept from one call to the next.
+- With `import jit` each copy compiles its hot code too.
+
 **`ai` — chat with a language model.** One module for both paid API keys and local
 models, because Groq, OpenRouter, OpenAI and a local **Ollama** all speak the same
 `POST {endpoint}/chat/completions` API. Pick a backend with `ai.use_groq(key, model)`,
@@ -1187,6 +1220,7 @@ output(path[1].x)
 - **Type:** a class name is a type, so a variable, parameter, field or return value can be an object: `p as Point`, `) as Point`, `list of Point`, `dict of string to Point`. Fields cannot be fixed arrays or matrices (use a list).
 - **`self`** is the current object inside a method; `self.field` and `self.method(...)` reach its own fields and methods. `self` is reserved.
 - **Constructor:** the method `new`, a procedure, run by `new Class(args)`. Without a constructor, `new Class()` takes no values. Every object starts with its number fields at 0, bool fields `false`, string fields `""`, list and dictionary fields empty, and object fields with no value yet.
+- **First values of fields:** a field can be declared with a value, as a variable can: `legs as int = 4`, `x, y as float = 0`, `tags as list of string = ["new"]`. Every new object gets these values before its constructor runs (the parent class's fields first), so the constructor already sees them; with no constructor at all, `new Class()` gives them too. Each object gets a list of its own.
 - **Objects are references,** like lists and dictionaries: `b = a` makes `b` another name for the same object, and passing an object to a function lets it change the object. They can go in lists, dictionaries and other objects.
 - **Fields and methods:** `object.field` reads or assigns a field; `object.method(args)` calls a method. These work on any object expression, like `line[i].x` or `line[i].move(1, 0)`.
 - **Printing:** `output(p)` prints an object as `Point(x=3.0, y=4.0)`.
@@ -1536,7 +1570,22 @@ output(pylib.to_float(pylib.method(a, "mean"))) ' 0.5
   slow inside a loop of millions of turns. Work that runs in Python runs at
   Python's speed, on one core.
 
-## 7. Errors
+## 7. Stability (from Globw 1.0)
+
+- A program written for a 1.x version runs on every later 1.y version, with the
+  same results.
+- Something that has to change is first announced with a **warning** for at least
+  one version, and `gw fix` rewrites it (as it does for the standard-library names
+  that moved in 0.1.8).
+- New built-in functions go into **modules** (`text.…`, `units.…`), never among the
+  names without a module, so they cannot clash with the names of a program. A
+  program may reuse a built-in name anyway (§3).
+- Both ways of closing a block stay valid: a plain `end` and the long forms
+  (`end if`, `end loop`, `end function`…).
+- The order of a program stays fixed: `global variables:`, `variables:`, classes,
+  functions and procedures, then the statements.
+
+## 8. Errors
 
 There is one format for all errors, with line, column and a marker under the offending code:
 ```
@@ -1557,7 +1606,7 @@ Hint: add it to "variables:" at the top of the program
     5, …"), so you see how the program got there and with which arguments.
 - **Exit codes**: 0 = ok, 1 = error before running, 2 = error while running, 3 = usage error (missing file etc.).
 
-## 8. Architecture
+## 9. Architecture
 
 ```
 source.gw → Lexer → Parser → Checker → Compiler → VM
@@ -1629,11 +1678,18 @@ gw test [paths]          run the tests (procedures test_... in *_test.gw and tes
                          files), each on its own; status 1 if one fails
 gw fmt program.gw        re-indent the file in place (four spaces per block level);
                          with no file, format standard input to standard output
+gw fix program.gw        rewrite the old standard-library names (before 0.1.8)
+                         with the new ones, in place; with no file, standard
+                         input to standard output
 gw --check program.gw    type-check only, do not run (prints "No errors found.")
 gw --json program.gw     report errors as a JSON array (for editors / CI),
                          e.g. gw --check --json x.gw -> [] or [{"line":3,"col":5,
                          "len":7,"message":"...","hint":null,"file":"x.gw"}]
-gw --profile program.gw  run and count how often each opcode runs
+gw --profile program.gw  run and show where the time goes, on stderr: each
+                         function's calls (exact), its own time and its time
+                         with the functions it calls, then the slowest source
+                         lines. It samples every 0.1 ms, so a short run gives
+                         rough times; it measures the interpreter (no JIT)
 gw --trace program.gw    run, printing each executed source line to stderr
                          (indented by call depth) — a simple step trace
 gw --dap                 the debugger for editors: speaks the Debug Adapter
@@ -1645,7 +1701,7 @@ gw --builtins            print every built-in's name and signature as JSON (edit
 gw --symbols program.gw  print the file's definitions as JSON (editor outline / go-to)
 ```
 
-## 9. Tests
+## 10. Tests
 
 - **Unit tests** for every module.
 - **Examples**: the `examples/` folder holds pairs of `name.gw` + `name.expected` (expected output) and, where needed, `name.input`. One test runs them all and compares the output. Examples that *must* fail are included too, with their expected error text.

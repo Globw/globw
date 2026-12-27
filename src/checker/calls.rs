@@ -34,6 +34,25 @@ pub(crate) fn declared_type(d: &Decl) -> Type {
 }
 
 impl<'p> Checker<'p> {
+    /// The built-in a call to `name` means: none when the program defines a
+    /// function (or a function variable) of that name, since the program's own
+    /// definition wins.
+    pub(crate) fn builtin_for(&self, name: &str) -> Option<crate::builtins::Builtin> {
+        if let Some(forced) = name.strip_prefix(super::FORCE_BUILTIN) {
+            return crate::builtins::lookup(forced);
+        }
+        let b = crate::builtins::lookup(name)?;
+        if self.sub_by_name.contains_key(name) {
+            return None;
+        }
+        if let Some(p) = self.lookup(name) {
+            if matches!(self.var(p).full_type(), Type::Func(_)) {
+                return None;
+            }
+        }
+        Some(b)
+    }
+
     pub(crate) fn call(&mut self, name: &str, args: &[Expr], pos: Pos, in_expr: bool) -> TExpr {
         if let Some(p) = self.lookup(name) {
             if matches!(self.var(p).full_type(), Type::Func(_)) {
@@ -312,6 +331,11 @@ impl<'p> Checker<'p> {
             }
             return unknown(pos);
         };
+        // the fields' first values, run before the constructor
+        let init = crate::tir::class_init(cid).map(|s| {
+            let inst = self.instance(s);
+            self.reach(inst)
+        });
         let Some(s) = class_method(cid, "new") else {
             if !args.is_empty() {
                 self.report_structural(
@@ -319,7 +343,7 @@ impl<'p> Checker<'p> {
                         .with_hint(format!("add a procedure new(...) to class {}", class)),
                 );
             }
-            return TExpr { kind: TExprKind::New { class: cid, ctor: None, args: vec![] }, ty: Type::Object(cid), pos };
+            return TExpr { kind: TExprKind::New { class: cid, init, ctor: None, args: vec![] }, ty: Type::Object(cid), pos };
         };
         let params: Vec<Decl> = self.prog.subprograms[s].params[1..].to_vec();
         let Some(bound) = self.arrange(class, &params, args, pos) else {
@@ -340,7 +364,7 @@ impl<'p> Checker<'p> {
             }
             out.push(if d.shape == Shape::Scalar { convert(t, Some(d.ty)) } else { t });
         }
-        TExpr { kind: TExprKind::New { class: cid, ctor: Some(index), args: out }, ty: Type::Object(cid), pos }
+        TExpr { kind: TExprKind::New { class: cid, init, ctor: Some(index), args: out }, ty: Type::Object(cid), pos }
     }
 
     /// A named function (or lambda) used as a value.
@@ -483,6 +507,16 @@ impl<'p> Checker<'p> {
             } else {
                 e.with_hint(format!("{} is now {}", name, new))
             };
+        }
+        // names other languages use for something Globw writes differently
+        let other = match name {
+            "len" => Some("the length of a list or a text is length(x)"),
+            "exit" | "quit" => Some("to end the program write stop()"),
+            "average" | "mean" | "avg" => Some("the average of a list is stats.mean(list), after import stats"),
+            _ => None,
+        };
+        if let Some(hint) = other {
+            return e.with_hint(hint);
         }
         if let Some(k) = miscased_statement_keyword(name) {
             return e.with_hint(format!("keywords are written in lowercase: write {}", k));

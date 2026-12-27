@@ -298,6 +298,9 @@ pub struct Module {
     pub class_parents: Vec<i32>,
     /// the program imports `jit`: hot code is compiled to machine code
     pub jit: bool,
+    /// some class has a field that can hold an object, so objects may form
+    /// cycles: the cycle collector runs (see `vm::Gc`)
+    pub may_cycle: bool,
 }
 
 #[cfg(test)]

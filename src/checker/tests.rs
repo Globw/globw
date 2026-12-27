@@ -299,7 +299,10 @@ fn builtin_calls_are_typed() {
         first_error("window(\"a\", 2, \"t\")\n").message,
         "argument 1 of \"window\" must be an int, here it is a string"
     );
-    assert_eq!(first_error("variables:\n    rect as int\n").message, "\"rect\" is a built-in name: choose another one");
+    // a built-in name can be reused (the program's own definition wins); only
+    // the core statements stay reserved
+    assert!(check_src("variables:\n    rect as int\n").is_ok());
+    assert_eq!(first_error("variables:\n    append as int\n").message, "\"append\" is a built-in name: choose another one");
 }
 
 #[test]
@@ -352,7 +355,7 @@ fn library_functions_are_typed() {
         first_error("variables:\n    l as list of int\n    n as int\nn = clear_list(l)\n").message,
         "clear_list does not return a value: use it as a statement on its own line"
     );
-    assert_eq!(first_error("variables:\n    count as int\n").message, "\"count\" is a built-in name: choose another one");
+    assert!(check_src("variables:\n    count as int\n").is_ok());
     assert_eq!(
         first_error("variables:\n    w as list of int\nw = split(\"a\", \",\")\n").message,
         "cannot assign a list of strings to \"w\", which is a list of ints"

@@ -113,6 +113,19 @@ fn text(t: &Tok) -> &'static str {
 
 
 
+/// The values written in declarations (`x as int = 5`), as assignments to run
+/// first; the declarations keep no value of their own.
+fn initial_values(decls: &mut [Decl]) -> Vec<Stmt> {
+    decls
+        .iter_mut()
+        .filter_map(|d| {
+            let value = d.default.take()?;
+            let target = Target { name: d.name.clone(), indices: Vec::new(), rest: Vec::new(), pos: d.pos };
+            Some(Stmt { kind: StmtKind::Assign(target, value), pos: d.pos })
+        })
+        .collect()
+}
+
 /// The `end ...` tokens that close a block.
 fn is_closer(t: &Tok) -> bool {
     matches!(
@@ -235,6 +248,9 @@ impl Parser {
             self.skip_newlines();
         }
         p.locals = self.local_decls()?;
+        // values given in the declarations are the first statements of the program
+        p.body = initial_values(&mut p.globals);
+        p.body.extend(initial_values(&mut p.locals));
         while !self.is(&Tok::Eof) {
             if self.is(&Tok::Class) {
                 p.classes.push(self.class_def()?);
@@ -393,8 +409,35 @@ impl Parser {
         }
         self.advance();
         let (shape, ty, full) = self.type_spec(false)?;
+        // `a, b as int = 10, 2`: one value for each name, in order, or one for all
+        let mut values = Vec::new();
+        let eq = self.pos();
+        if self.accept(&Tok::Assign) {
+            loop {
+                values.push(self.expr()?);
+                if !self.accept(&Tok::Comma) {
+                    break;
+                }
+            }
+            if values.len() != 1 && values.len() != names.len() {
+                return Err(Error::new(
+                    eq,
+                    format!(
+                        "{} variable{}, {} values: give one value for each, or one for all",
+                        names.len(),
+                        if names.len() == 1 { "" } else { "s" },
+                        values.len()
+                    ),
+                ));
+            }
+        }
         self.end_stmt()?;
-        Ok(names.into_iter().map(|(name, pos)| Decl { name, shape: shape.clone(), ty, full, default: None, pos }).collect())
+        let value = |k: usize| if values.len() == 1 { values.first().cloned() } else { values.get(k).cloned() };
+        Ok(names
+            .into_iter()
+            .enumerate()
+            .map(|(k, (name, pos))| Decl { name, shape: shape.clone(), ty, full: full.clone(), default: value(k), pos })
+            .collect())
     }
 
     fn base_type(&mut self) -> Result<crate::tir::BaseType, Error> {
@@ -648,6 +691,8 @@ impl Parser {
         };
         self.end_stmt()?;
         self.skip_newlines();
+        // a field's first value (`x as int = 3`) stays in its declaration: the
+        // class lowering turns those into a hidden method run by `new`
         let fields = self.local_decls()?;
         let mut methods = Vec::new();
         while self.is(&Tok::Function) || self.is(&Tok::Procedure) {
@@ -722,11 +767,12 @@ impl Parser {
         } else {
             self.end_stmt()?;
             self.skip_newlines();
-            let locals = self.local_decls()?;
+            let mut locals = self.local_decls()?;
             let end = if ret.is_some() { Tok::EndFunction } else { Tok::EndProcedure };
             let (what, closer) =
                 if ret.is_some() { ("function", "end function") } else { ("procedure", "end procedure") };
-            let body = self.block(&[end], pos, what, closer, None)?;
+            let mut body = initial_values(&mut locals);
+            body.extend(self.block(&[end], pos, what, closer, None)?);
             self.advance();
             (locals, body)
         };
@@ -814,13 +860,14 @@ impl Parser {
         };
         self.end_stmt()?;
         self.skip_newlines();
-        let locals = self.local_decls()?;
+        let mut locals = self.local_decls()?;
         let (end, what, closer) = if is_function {
             (Tok::EndFunction, "function", "end function")
         } else {
             (Tok::EndProcedure, "procedure", "end procedure")
         };
-        let body = self.block(&[end], pos, what, closer, None)?;
+        let mut body = initial_values(&mut locals);
+        body.extend(self.block(&[end], pos, what, closer, None)?);
         self.advance();
         self.end_stmt()?;
         Ok(Subprogram { name, is_function, params, ret, locals, body, pos })
@@ -939,7 +986,8 @@ impl Parser {
             Tok::Match => self.match_stmt(pos)?,
             Tok::Name(name) => self.name_stmt(name, pos)?,
             Tok::Variables | Tok::Global => {
-                return self.fail("variable declarations must come at the start of the program or function")
+                return Err(Error::new(self.pos(), "variable declarations must come at the start of the program or function")
+                    .with_hint("a program goes in this order: global variables:, then variables:, then classes, functions and procedures, then the statements; in a function, variables: comes first"))
             }
             Tok::EndIf => {
                 return Err(Error::new(pos, "end if without a matching if")
@@ -1949,10 +1997,9 @@ mod tests {
 
     #[test]
     fn declarations_must_come_first() {
-        assert_eq!(
-            err("x = 1\nvariables:\n    y as int\n").message,
-            "variable declarations must come at the start of the program or function"
-        );
+        let e = err("x = 1\nvariables:\n    y as int\n");
+        assert_eq!(e.message, "variable declarations must come at the start of the program or function");
+        assert!(e.hint.unwrap().starts_with("a program goes in this order: global variables:, then variables:"));
     }
 
     #[test]

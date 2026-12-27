@@ -549,7 +549,7 @@ pub fn callable_builtin(id: u16) -> bool {
     let b = B::from_id(id);
     !matches!(
         b,
-        B::TaskSpawn | B::TaskYield | B::TaskAwait | B::TaskDone | B::TaskId | B::TaskCount | B::TaskChannel | B::TaskSend | B::TaskRecv | B::TaskHas
+        B::TaskSpawn | B::TaskYield | B::TaskAwait | B::TaskDone | B::TaskId | B::TaskCount | B::TaskChannel | B::TaskSend | B::TaskRecv | B::TaskHas | B::TaskMap | B::TaskWorkers
             | B::Message | B::Confirm | B::Ask | B::Stop
     )
 }

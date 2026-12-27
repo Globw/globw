@@ -32,6 +32,7 @@ pub fn compile(p: &TProgram) -> Module {
         class_fields,
         vtable,
         class_parents,
+        may_cycle: crate::tir::classes_may_cycle(),
         jit: false,
     }
 }
@@ -447,10 +448,19 @@ impl<'a> FnCompiler<'a> {
                 let o = self.operand(obj);
                 self.emit(Op::GetField(d, o, *slot as u16), pos);
             }
-            TExprKind::New { class, ctor, args } => {
+            TExprKind::New { class, init, ctor, args } => {
                 let nfields = crate::tir::class_field_count(*class) as u32;
                 let obj = self.temp();
                 self.emit(Op::NewObject(obj, *class as u32, nfields), pos);
+                if let Some(init) = init {
+                    // the fields' first values, before the constructor runs
+                    let first = self.next;
+                    let selfreg = self.temp();
+                    self.emit(Op::Move(selfreg, obj), pos);
+                    let throwaway = self.temp();
+                    self.emit(Op::Call { func: *init as u32, first, argc: 1, dst: throwaway }, pos);
+                    self.next = first;
+                }
                 if let Some(ctor) = ctor {
                     let first = self.next;
                     let selfreg = self.temp();

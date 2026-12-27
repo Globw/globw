@@ -1,6 +1,13 @@
 use std::io::{self, BufRead, BufWriter, Write};
 mod dap;
+mod fix;
 use std::process::ExitCode;
+
+// Globw makes many small strings, lists and objects: mimalloc hands them out
+// faster than the system allocator
+#[cfg(feature = "native")]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// `globw add <url>`: downloads a .gw module into a local `libs/` folder, where
 /// `import` can then find it.
@@ -54,6 +61,9 @@ fn main() -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("test") {
         return globw_test(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("fix") {
+        return globw_fix(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("--dap") {
         // the debugger for editors: Debug Adapter Protocol on stdin/stdout
@@ -114,7 +124,7 @@ fn main() -> ExitCode {
         (false, Some(f)) => f,
         _ => {
             eprintln!(
-                "Usage: gw [options] program.gw\n\nOptions:\n  --repl           start an interactive session (REPL)\n  --check          type-check only, do not run\n  --json           report errors as JSON (for editors/CI)\n  --builtins       print the builtin catalogue as JSON (for editors)\n  --symbols        print this file's definitions as JSON (for editors)\n  --profile        run with an opcode profile\n  --trace          run, printing each source line as it executes\n  --allow-run      permit shell.run and the proc module\n  --allow-net      permit the web/serve/net modules and ai requests\n  --allow-read     permit reading files and databases\n  --allow-write    permit writing files, charts and databases\n  --allow-all      permit everything (use with care)\n  --version        print the version\n\n  gw fmt [files]   re-indent .gw files (or standard input to standard output)\n  gw test [paths]  run the tests: procedures test_... in *_test.gw / test_*.gw files\n  gw add <url>     download one .gw module into libs/\n\nWithout any --allow-* flag the program cannot touch the shell, network or\nfiles. For catalogue libraries use gwget, e.g. gwget install <name>."
+                "Usage: gw [options] program.gw\n\nOptions:\n  --repl           start an interactive session (REPL)\n  --check          type-check only, do not run\n  --json           report errors as JSON (for editors/CI)\n  --builtins       print the builtin catalogue as JSON (for editors)\n  --symbols        print this file's definitions as JSON (for editors)\n  --profile        run and show where the time goes (functions, lines)\n  --trace          run, printing each source line as it executes\n  --allow-run      permit shell.run and the proc module\n  --allow-net      permit the web/serve/net modules and ai requests\n  --allow-read     permit reading files and databases\n  --allow-write    permit writing files, charts and databases\n  --allow-all      permit everything (use with care)\n  --version        print the version\n\n  gw fmt [files]   re-indent .gw files (or standard input to standard output)\n  gw fix [files]   rewrite old standard-library names (before 0.1.8) with the new ones\n  gw test [paths]  run the tests: procedures test_... in *_test.gw / test_*.gw files\n  gw add <url>     download one .gw module into libs/\n\nWithout any --allow-* flag the program cannot touch the shell, network or\nfiles. For catalogue libraries use gwget, e.g. gwget install <name>."
             );
             return ExitCode::from(3);
         }
@@ -198,12 +208,8 @@ fn main() -> ExitCode {
         let result = globw::run_profiled(&module, &mut input, &mut output);
         let _ = output.flush();
         return match result {
-            Ok(counts) => {
-                let total: u64 = counts.iter().map(|(_, n)| n).sum();
-                eprintln!("\n--- opcode profile: {} instructions ---", total);
-                for (name, n) in counts.iter().take(20) {
-                    eprintln!("{:>12}  {:>5.1}%  {}", n, 100.0 * *n as f64 / total.max(1) as f64, name);
-                }
+            Ok(p) => {
+                print_profile(&p, &files);
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -225,6 +231,63 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// Prints what `--profile` measured, to stderr (the program's own output stays on stdout).
+fn print_profile(p: &globw::vm::Profile, files: &[globw::SourceFile]) {
+    let secs = |t: f64| {
+        if t >= 1.0 {
+            format!("{:.2} s", t)
+        } else if t >= 0.001 {
+            format!("{:.1} ms", t * 1e3)
+        } else {
+            format!("{:.0} µs", t * 1e6)
+        }
+    };
+    let pct = |t: f64| 100.0 * t / p.total.max(1e-12);
+    let cut = |s: &str, n: usize| {
+        if s.chars().count() > n {
+            format!("{}…", s.chars().take(n - 1).collect::<String>())
+        } else {
+            s.to_string()
+        }
+    };
+    eprintln!();
+    eprintln!("--- profile: {} (the interpreter, without the JIT; {} samples) ---", secs(p.total), p.samples);
+    if p.samples < 200 {
+        eprintln!("(a short run: few samples, so the times are rough)");
+    }
+    eprintln!();
+    eprintln!("{:<26} {:>10} {:>10} {:>6} {:>10}", "function", "calls", "own time", "", "with calls");
+    for f in p.functions.iter().take(15) {
+        eprintln!(
+            "{:<26} {:>10} {:>10} {:>5.1}% {:>10}",
+            cut(&f.name, 26),
+            f.calls,
+            secs(f.own),
+            pct(f.own),
+            secs(f.total)
+        );
+    }
+    eprintln!();
+    eprintln!("slowest lines");
+    for l in p.lines.iter().take(10) {
+        if pct(l.time) < 0.1 {
+            break;
+        }
+        let file = files.get(l.file as usize);
+        let text = file
+            .and_then(|f| f.text.lines().nth(l.line.saturating_sub(1) as usize))
+            .map_or("", |s| s.trim());
+        let place = match (l.file, file) {
+            (0, _) | (_, None) => format!("{}", l.line),
+            (_, Some(f)) => format!("{}:{}", f.name, l.line),
+        };
+        eprintln!("{:>8} {:>10} {:>5.1}%  {}", place, secs(l.time), pct(l.time), cut(text, 60));
+    }
+    let n: u64 = p.ops.iter().map(|(_, c)| c).sum();
+    eprintln!();
+    eprintln!("instructions found running: {}", p.ops.iter().take(5).map(|(o, c)| format!("{} {:.0}%", o, 100.0 * *c as f64 / n.max(1) as f64)).collect::<Vec<_>>().join(", "));
 }
 
 // ---- the interactive REPL (`gw --repl`) ----
@@ -657,12 +720,15 @@ fn format_source(src: &str) -> String {
     let mut out = String::new();
     let mut stack: Vec<&str> = Vec::new(); // the open blocks, by kind
     let mut in_vars = false; // inside a `variables:` block (its decls get one more level)
+    let mut vars_depth = 0; // the block depth where that `variables:` block is
     let mut blanks = 0;
     for raw in src.lines() {
         let t = raw.trim();
         if t.is_empty() {
             blanks += 1;
-            in_vars = false; // a blank line ends a `variables:` block
+            if stack.len() <= vars_depth {
+                in_vars = false; // a blank line ends a `variables:` block
+            }
             if blanks <= 2 {
                 // keep up to one blank between items and up to two between sections
                 out.push('\n');
@@ -674,7 +740,10 @@ fn format_source(src: &str) -> String {
         let first = first_word(t);
         let vars_header = t == "variables:" || t == "global variables:";
         // a `variables:` block ends at the first line that is not a declaration
-        if in_vars && !comment && !is_decl_line(t) && !vars_header {
+        // (a new `variables:` header ends the block before it too: it is not indented)
+        // (lines inside a declaration's multi-line lambda are still in the block)
+        let in_value = stack.len() > vars_depth;
+        if in_vars && ((!comment && !in_value && !is_decl_line(t)) || vars_header) {
             in_vars = false;
         }
         // `while(...)` after `repeat` is the loop's closer, not an opener
@@ -697,6 +766,7 @@ fn format_source(src: &str) -> String {
         out.push('\n');
         if vars_header {
             in_vars = true;
+            vars_depth = stack.len();
         } else if !closes_repeat {
             match first.as_str() {
                 "for" | "while" => stack.push("loop"),
@@ -716,8 +786,11 @@ fn format_source(src: &str) -> String {
         // inline multi-line lambdas: `function(` away from the start of the line
         // opens a block too. Skip declarations (`x as function(...) as T` is a
         // type) and one-liners (`function(...) gives expr` closes on its own line).
-        if !comment && !is_decl_line(t) && !t.contains(" gives ") {
-            let extra = t.matches("function(").count().saturating_sub(usize::from(t.starts_with("function(")));
+        // A declaration's type is not a lambda, but its value can be one:
+        // `f as function(int) as int = function(x as int) as int`.
+        let code = if is_decl_line(t) { t.split_once(" = ").map_or("", |(_, v)| v) } else { t };
+        if !comment && !code.is_empty() && !t.contains(" gives ") {
+            let extra = code.matches("function(").count().saturating_sub(usize::from(code.starts_with("function(") && code == t));
             for _ in 0..extra {
                 stack.push("function");
             }
@@ -727,6 +800,61 @@ fn format_source(src: &str) -> String {
         out.pop();
     }
     out
+}
+
+/// `gw fix [files]`: the old standard-library names rewritten with the new ones
+/// (standard input to standard output without files). What cannot be rewritten
+/// is reported with its line and left as it is.
+fn globw_fix(args: &[String]) -> ExitCode {
+    let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let own = |dir: std::path::PathBuf| {
+        move |m: &str| {
+            let f = format!("{}.gw", m);
+            dir.join(&f).is_file() || dir.join("libs").join(&f).is_file()
+        }
+    };
+    let report = |name: &str, warnings: &[(usize, String)]| {
+        for (line, msg) in warnings {
+            eprintln!("{}:{}: {}", name, line, msg);
+        }
+    };
+    if files.is_empty() {
+        return match io::read_to_string(io::stdin()) {
+            Ok(src) => {
+                let fixed = fix::fix_source(&src, &own(std::path::PathBuf::from(".")));
+                print!("{}", fixed.text);
+                report("<stdin>", &fixed.warnings);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("fix: cannot read standard input: {}", e);
+                ExitCode::from(1)
+            }
+        };
+    }
+    let mut code = ExitCode::SUCCESS;
+    for f in files {
+        let src = match std::fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("fix: cannot read {}: {}", f, e);
+                code = ExitCode::from(1);
+                continue;
+            }
+        };
+        let dir = std::path::Path::new(f).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        let fixed = fix::fix_source(&src, &own(dir));
+        if fixed.text == src {
+            println!("{}: nothing to fix", f);
+        } else if let Err(e) = std::fs::write(f, &fixed.text) {
+            eprintln!("fix: cannot write {}: {}", f, e);
+            code = ExitCode::from(1);
+        } else {
+            println!("fixed {} ({} change{})", f, fixed.changes, if fixed.changes == 1 { "" } else { "s" });
+        }
+        report(f, &fixed.warnings);
+    }
+    code
 }
 
 fn globw_fmt(args: &[String]) -> ExitCode {

@@ -55,7 +55,7 @@ pub enum Builtin {
     ToFloat,
     ToText,
     Format,
-    EnumText,
+    EnumText, Same,
     Char,
     Code,
     ToHex,
@@ -890,7 +890,7 @@ pub enum Builtin {
     AiJson, AiEmbed, AiModels,
     // module "task" (cooperative green-thread scheduler, handled by the VM)
     TaskSpawn, TaskYield, TaskAwait, TaskDone, TaskId, TaskCount,
-    TaskChannel, TaskSend, TaskRecv, TaskHas,
+    TaskChannel, TaskSend, TaskRecv, TaskHas, TaskMap, TaskWorkers,
     // ======== batch M: 615 modules to reach 1000 ========
     
     
@@ -1001,6 +1001,8 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
     (ToText, "to_text", Sig::Flexible { function: true }),
     (Format, "format", Sig::Flexible { function: true }),
     (EnumText, "__enum_text", Sig::Flexible { function: true }),
+    // a == b on two objects: the same object? (written by the checker)
+    (Same, "__same", Sig::Flexible { function: true }),
     (Char, "char", Sig::Fixed(&[I], Some(Str))),
     (Code, "code", Sig::Fixed(&[S], Some(Int))),
     (ToHex, "to_hex", Sig::Fixed(&[I], Some(Str))),
@@ -2315,6 +2317,9 @@ const TABLE: &[(Builtin, &str, Sig)] = &[
     (TaskSend, "task.send", Sig::Fixed(&[I, S], None)),
     (TaskRecv, "task.recv", Sig::Fixed(&[I], Some(Str))),
     (TaskHas, "task.has", Sig::Fixed(&[I], Some(Bool))),
+    // parallel work on every core (the VM runs it, see vm::parallel_map)
+    (TaskMap, "task.map", Sig::Flexible { function: true }),
+    (TaskWorkers, "task.workers", Sig::Fixed(&[I], None)),
     // ======== batch M ========
     (UnitsConvert, "units.convert", Sig::Fixed(&[R, S, S], Some(Real))),
     (UnitsKind, "units.kind", Sig::Fixed(&[S], Some(Str))),
@@ -2611,7 +2616,7 @@ pub const MOVED_FUNCTIONS: &[(&str, &str)] = &[
     ("lettersonly.of", "str.letters_only"),
     ("levenshtein.distance", "str.levenshtein"),
     ("light.distance_in_lightyears", "units.convert(x, \"km\", \"lightyear\")"),
-    ("light.speed", "constants.value(\"speed_of_light\")"),
+    ("light.speed", "constants.value(\"speed_of_light\") / 1000"),
     ("light.time_to_travel", "physics.light_time"),
     ("light.years_to_km", "units.convert(x, \"lightyear\", \"km\")"),
     ("loan.payment", "finance.loan_payment"),
@@ -3421,7 +3426,7 @@ pub const MOVED_MODULES: &[(&str, &str)] = &[
     ("li_chinese", "units.convert(x, \"li_chinese\", \"metre\")"),
     ("libra_roman", "units.convert(x, \"libra_roman\", \"kilogram\")"),
     ("lieb", "constants.value(\"lieb\")"),
-    ("light", "light.speed is now constants.value(\"speed_of_light\"); light.time_to_travel is now physics.light_time; light.distance_in_lightyears is now units.convert(x, \"km\", \"lightyear\"); light.years_to_km is now units.convert(x, \"lightyear\", \"km\")"),
+    ("light", "light.speed is now constants.value(\"speed_of_light\") / 1000; light.time_to_travel is now physics.light_time; light.distance_in_lightyears is now units.convert(x, \"km\", \"lightyear\"); light.years_to_km is now units.convert(x, \"lightyear\", \"km\")"),
     ("lightminute", "units.convert(x, \"lightminute\", \"metre\")"),
     ("lightsecond", "units.convert(x, \"lightsecond\", \"metre\")"),
     ("lightyear", "units.convert(x, \"lightyear\", \"metre\")"),

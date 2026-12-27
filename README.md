@@ -102,7 +102,7 @@ cargo build --release          # produces target/release/gw and gwget
 ```sh
 gw program.gw            # run
 gw --check program.gw    # only check for errors, do not run
-gw --profile program.gw  # run with an opcode profile
+gw --profile program.gw  # run and show the slowest functions and lines
 ```
 
 ## Packages with gwget

@@ -111,7 +111,7 @@ pub fn run_profiled(
     module: &bytecode::Module,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
-) -> Result<Vec<(&'static str, u64)>, Error> {
+) -> Result<vm::Profile, Error> {
     vm::run_profiled(module, input, output)
 }
 

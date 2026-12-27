@@ -200,6 +200,11 @@ pub struct Obj {
     pub fields: Vec<Value>,
 }
 
+thread_local! {
+    /// the empty string, shared: a new object's string fields start as this
+    static EMPTY_STR: Rc<str> = Rc::from("");
+}
+
 /// A dictionary key: dictionaries are keyed by ints or strings.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Key {
@@ -232,11 +237,458 @@ impl Key {
     }
 }
 
+/// A simple value that can cross to another thread (a `Value` cannot: its
+/// strings and collections are reference-counted for one thread).
+#[derive(Clone)]
+enum Plain {
+    Null,
+    Int(i64),
+    Real(f64),
+    Bool(bool),
+    Str(String),
+}
+
+impl Plain {
+    fn of(v: &Value) -> Option<Plain> {
+        Some(match v {
+            Value::Null => Plain::Null,
+            Value::Int(n) => Plain::Int(*n),
+            Value::Real(r) => Plain::Real(*r),
+            Value::Bool(b) => Plain::Bool(*b),
+            Value::Str(s) => Plain::Str(s.to_string()),
+            _ => return None,
+        })
+    }
+
+    fn value(&self) -> Value {
+        match self {
+            Plain::Null => Value::Null,
+            Plain::Int(n) => Value::Int(*n),
+            Plain::Real(r) => Value::Real(*r),
+            Plain::Bool(b) => Value::Bool(*b),
+            Plain::Str(s) => Value::Str(Rc::from(s.as_str())),
+        }
+    }
+}
+
+/// How many threads `task.map` uses (0: one per core), set by `task.workers`.
+static WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The program, in a form that can be sent to other threads: everything but
+/// its strings is plain data already.
+struct Shipped {
+    functions: Vec<crate::bytecode::Function>,
+    strings: Vec<String>,
+    globals: Vec<String>,
+    class_fields: Vec<Vec<u8>>,
+    vtable: Vec<Vec<i32>>,
+    class_parents: Vec<i32>,
+    may_cycle: bool,
+    jit: bool,
+}
+
+/// `task.map(f, items)`: runs `f` on every item, on several cores at once,
+/// and gives back the results in order, with what `f` printed in order too.
+///
+/// Each thread runs its own interpreter on a copy of the program, so nothing is
+/// shared and nothing can race: `f` gets one simple value and gives one back,
+/// sees the program's simple global variables (numbers, texts, bools) as they
+/// were at the call, and its changes to them stay in its copy.
+fn parallel_map(m: &Module, func: usize, items: Vec<Plain>, globals: &[Value]) -> Result<(Vec<Value>, Vec<u8>), String> {
+    if items.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let n_globals = m.globals.len();
+    let (g_in, g_out) = (n_globals as u16, n_globals as u16 + 1);
+    // a main program that calls f on the global `in` and stores it in `out`
+    let mut functions = m.functions.clone();
+    let pos = crate::errors::Pos::default();
+    functions[0] = crate::bytecode::Function {
+        name: "task.map".into(),
+        n_params: 0,
+        n_regs: 2,
+        code: vec![
+            Op::GetGlobal(0, g_in),
+            Op::Call { func: func as u32, first: 0, argc: 1, dst: 1 },
+            Op::SetGlobal(g_out, 1),
+            Op::RetNone,
+        ],
+        positions: vec![pos; 4],
+        locals: vec![],
+    };
+    let mut gnames = m.globals.clone();
+    gnames.push("(task.map in)".into());
+    gnames.push("(task.map out)".into());
+    let ship = Shipped {
+        functions,
+        strings: m.strings.iter().map(|s| s.to_string()).collect(),
+        globals: gnames,
+        class_fields: m.class_fields.clone(),
+        vtable: m.vtable.clone(),
+        class_parents: m.class_parents.clone(),
+        may_cycle: m.may_cycle,
+        jit: m.jit,
+    };
+    let start: Vec<Plain> = globals.iter().map(|v| Plain::of(v).unwrap_or(Plain::Null)).collect();
+    let tables = crate::tir::Tables::current();
+    // contiguous chunks, a few per thread so a slow one does not hold up the rest
+    let threads = threads_for_map();
+    let per = items.len().div_ceil((threads * 4).max(1)).max(1);
+    let chunks: Vec<(usize, &[Plain])> = items.chunks(per).enumerate().collect();
+    let run = |(k, chunk): &(usize, &[Plain])| -> Result<Vec<(Plain, Vec<u8>)>, String> {
+        tables.install();
+        map_chunk(&ship, &start, chunk, g_in, g_out).map_err(|(i, msg)| format!("task.map: element {}: {}", k * per + i + 1, msg))
+    };
+    #[cfg(feature = "native")]
+    let done: Vec<Result<Vec<(Plain, Vec<u8>)>, String>> = {
+        use rayon::prelude::*;
+        map_pool(threads).install(|| chunks.par_iter().map(run).collect())
+    };
+    #[cfg(not(feature = "native"))]
+    let done: Vec<Result<Vec<(Plain, Vec<u8>)>, String>> = chunks.iter().map(run).collect();
+    let mut results = Vec::with_capacity(items.len());
+    let mut printed = Vec::new();
+    for chunk in done {
+        for (v, out) in chunk? {
+            results.push(v.value());
+            printed.extend_from_slice(&out);
+        }
+    }
+    Ok((results, printed))
+}
+
+fn threads_for_map() -> usize {
+    match WORKERS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        n => n,
+    }
+}
+
+/// The threads of `task.map`, kept between calls (made again only when
+/// `task.workers` changes their number).
+#[cfg(feature = "native")]
+fn map_pool(threads: usize) -> std::sync::Arc<rayon::ThreadPool> {
+    use std::sync::{Arc, Mutex};
+    static POOL: Mutex<Option<(usize, Arc<rayon::ThreadPool>)>> = Mutex::new(None);
+    let mut p = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((n, pool)) = p.as_ref() {
+        if *n == threads {
+            return pool.clone();
+        }
+    }
+    let pool = Arc::new(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .stack_size(64 << 20)
+            .thread_name(|i| format!("globw task.map {}", i))
+            .build()
+            .expect("the task.map threads"),
+    );
+    *p = Some((threads, pool.clone()));
+    pool
+}
+
+/// Runs f on one chunk of items, in this thread, with an interpreter of its own.
+/// On an error: the index in the chunk and the message.
+fn map_chunk(
+    ship: &Shipped,
+    start: &[Plain],
+    chunk: &[Plain],
+    g_in: u16,
+    g_out: u16,
+) -> Result<Vec<(Plain, Vec<u8>)>, (usize, String)> {
+    let module = Module {
+        functions: ship.functions.clone(),
+        strings: ship.strings.iter().map(|s| Rc::from(s.as_str())).collect(),
+        globals: ship.globals.clone(),
+        class_fields: ship.class_fields.clone(),
+        vtable: ship.vtable.clone(),
+        class_parents: ship.class_parents.clone(),
+        may_cycle: ship.may_cycle,
+        jit: ship.jit,
+    };
+    let want_jit = cfg!(feature = "jit") && module.jit && std::env::var_os("GLOBW_NO_JIT").is_none();
+    let rewritten;
+    let module = if !want_jit { rewritten = crate::peephole::module(&module); &rewritten } else { &module };
+    let mut globals: Vec<Value> = start.iter().map(Plain::value).collect();
+    globals.push(Value::Null);
+    globals.push(Value::Null);
+    let mut vm = Vm {
+        module,
+        #[cfg(feature = "jit")]
+        jit: None,
+        #[cfg(feature = "jit")]
+        jit_slots: Vec::new(),
+        #[cfg(feature = "jit")]
+        jit_depth: 0,
+        #[cfg(feature = "jit")]
+        jit_pool: Vec::new(),
+        #[cfg(feature = "jit")]
+        jit_pending: None,
+        #[cfg(feature = "jit")]
+        jit_pending_error: None,
+        regs: Vec::with_capacity(1 << 10),
+        globals,
+        frames: Vec::new(),
+        env: Env::default(),
+        handlers: Vec::new(),
+        tasks: Vec::new(),
+        ready: VecDeque::new(),
+        current: 0,
+        channels: Vec::new(),
+        prof: None,
+        trace: None,
+        debug: None,
+        gc: Gc::new(module.may_cycle),
+    };
+    #[cfg(feature = "jit")]
+    if want_jit {
+        vm.jit = crate::jit::Jit::new(module, gw_call_body as *const u8).map(Box::new);
+    }
+    let mut out = Vec::with_capacity(chunk.len());
+    for (i, item) in chunk.iter().enumerate() {
+        vm.globals[g_in as usize] = item.value();
+        vm.globals[g_out as usize] = Value::Null;
+        let mut printed = Vec::new();
+        let r = vm.execute::<false>(&mut std::io::empty(), &mut printed);
+        vm.tasks.clear();
+        vm.ready.clear();
+        vm.frames.clear();
+        vm.handlers.clear();
+        vm.current = 0;
+        if let Err(e) = r {
+            return Err((i, e.message));
+        }
+        let v = Plain::of(&vm.globals[g_out as usize]).ok_or((i, "the function gave back something that is not a simple value".to_string()))?;
+        out.push((v, printed));
+    }
+    Ok(out)
+}
+
+/// The cycle collector. Values are freed by reference counting, which cannot
+/// free a group of objects that point at each other (a -> b -> a) once nothing
+/// else points at them. This finds such groups the way CPython does, by trial
+/// deletion: among the containers it watches, it counts how many references
+/// each gets from the others; one with more references than that is held from
+/// outside (a register, a global, a task, a built-in), and so is everything it
+/// reaches. The rest can only be reached from each other: they are garbage, and
+/// emptying them breaks the cycles so reference counting frees them.
+///
+/// It needs no list of roots, so it can never free something in use: a
+/// container it does not watch only makes it keep more. It watches the
+/// containers the program makes (objects, lists, dictionaries, matrices) and
+/// only when some class has a field that can hold an object, since without one
+/// no cycle can form. Young containers are checked often, survivors moved to an
+/// old generation checked when it has doubled, so each one is looked at rarely.
+pub(crate) struct Gc {
+    on: bool,
+    young: Vec<Node>,
+    old: Vec<Node>,
+    /// the size of the old generation after the last full collection
+    old_base: usize,
+}
+
+const GC_YOUNG: usize = 10_000;
+
+#[derive(Clone)]
+enum Node {
+    Obj(std::rc::Weak<RefCell<Obj>>),
+    Seq(std::rc::Weak<RefCell<Vec<Value>>>),
+    Dict(std::rc::Weak<RefCell<Dict>>),
+    Mat(std::rc::Weak<RefCell<Matrix>>),
+}
+
+enum Live {
+    Obj(Rc<RefCell<Obj>>),
+    Seq(Rc<RefCell<Vec<Value>>>),
+    Dict(Rc<RefCell<Dict>>),
+    Mat(Rc<RefCell<Matrix>>),
+}
+
+impl Live {
+    fn addr(&self) -> usize {
+        match self {
+            Live::Obj(r) => Rc::as_ptr(r) as *const u8 as usize,
+            Live::Seq(r) => Rc::as_ptr(r) as *const u8 as usize,
+            Live::Dict(r) => Rc::as_ptr(r) as *const u8 as usize,
+            Live::Mat(r) => Rc::as_ptr(r) as *const u8 as usize,
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Live::Obj(r) => Rc::strong_count(r),
+            Live::Seq(r) => Rc::strong_count(r),
+            Live::Dict(r) => Rc::strong_count(r),
+            Live::Mat(r) => Rc::strong_count(r),
+        }
+    }
+
+    fn weak(&self) -> Node {
+        match self {
+            Live::Obj(r) => Node::Obj(Rc::downgrade(r)),
+            Live::Seq(r) => Node::Seq(Rc::downgrade(r)),
+            Live::Dict(r) => Node::Dict(Rc::downgrade(r)),
+            Live::Mat(r) => Node::Mat(Rc::downgrade(r)),
+        }
+    }
+
+    /// Calls `f` with the address of every container it holds. False when it is
+    /// borrowed right now (then it counts as held from outside).
+    fn children(&self, f: &mut dyn FnMut(usize)) -> bool {
+        fn each(vs: &mut dyn Iterator<Item = &Value>, f: &mut dyn FnMut(usize)) {
+            for v in vs {
+                if let Some(a) = container_addr(v) {
+                    f(a);
+                }
+            }
+        }
+        match self {
+            Live::Obj(r) => r.try_borrow().map(|o| each(&mut o.fields.iter(), f)).is_ok(),
+            Live::Seq(r) => r.try_borrow().map(|q| each(&mut q.iter(), f)).is_ok(),
+            Live::Dict(r) => r.try_borrow().map(|d| each(&mut d.entries.iter().map(|(_, v)| v), f)).is_ok(),
+            Live::Mat(r) => r.try_borrow().map(|m| each(&mut m.data.iter(), f)).is_ok(),
+        }
+    }
+
+    /// Takes everything out of a garbage container, to break its cycles.
+    fn empty(&self, trash: &mut Vec<Value>) {
+        match self {
+            Live::Obj(r) => trash.extend(std::mem::take(&mut r.borrow_mut().fields)),
+            Live::Seq(r) => trash.extend(std::mem::take(&mut *r.borrow_mut())),
+            Live::Dict(r) => {
+                let d = std::mem::take(&mut *r.borrow_mut());
+                trash.extend(d.entries.into_iter().map(|(_, v)| v));
+            }
+            Live::Mat(r) => trash.extend(std::mem::take(&mut r.borrow_mut().data)),
+        }
+    }
+}
+
+fn container_addr(v: &Value) -> Option<usize> {
+    match v {
+        Value::Object(r) => Some(Rc::as_ptr(r) as *const u8 as usize),
+        Value::Seq(r) => Some(Rc::as_ptr(r) as *const u8 as usize),
+        Value::Dict(r) => Some(Rc::as_ptr(r) as *const u8 as usize),
+        Value::Matrix(r) => Some(Rc::as_ptr(r) as *const u8 as usize),
+        _ => None,
+    }
+}
+
+impl Gc {
+    pub(crate) fn new(on: bool) -> Gc {
+        Gc { on: on && std::env::var_os("GLOBW_NO_GC").is_none(), young: Vec::new(), old: Vec::new(), old_base: 0 }
+    }
+
+    /// Starts watching a container the program just made.
+    #[inline]
+    fn watch(&mut self, v: &Value) {
+        if !self.on {
+            return;
+        }
+        let n = match v {
+            Value::Object(r) => Node::Obj(Rc::downgrade(r)),
+            Value::Seq(r) => Node::Seq(Rc::downgrade(r)),
+            Value::Dict(r) => Node::Dict(Rc::downgrade(r)),
+            Value::Matrix(r) => Node::Mat(Rc::downgrade(r)),
+            _ => return,
+        };
+        self.young.push(n);
+        if self.young.len() >= GC_YOUNG {
+            self.collect_young();
+        }
+    }
+
+    #[cold]
+    fn collect_young(&mut self) {
+        let young = std::mem::take(&mut self.young);
+        let survivors = collect(young);
+        self.old.extend(survivors);
+        if self.old.len() > 2 * self.old_base + GC_YOUNG {
+            self.collect_all();
+        }
+    }
+
+    /// Checks every watched container (also the ones that link young and old).
+    #[cold]
+    pub(crate) fn collect_all(&mut self) {
+        let mut all = std::mem::take(&mut self.old);
+        all.append(&mut self.young);
+        self.old = collect(all);
+        self.old_base = self.old.len();
+    }
+
+    #[cfg(test)]
+    fn watched(&self) -> usize {
+        self.young.len() + self.old.len()
+    }
+}
+
+/// One collection over `nodes`: frees the cycles found only among them, and
+/// returns the containers still alive.
+fn collect(nodes: Vec<Node>) -> Vec<Node> {
+    let live: Vec<Live> = nodes
+        .into_iter()
+        .filter_map(|n| match n {
+            Node::Obj(w) => w.upgrade().map(Live::Obj),
+            Node::Seq(w) => w.upgrade().map(Live::Seq),
+            Node::Dict(w) => w.upgrade().map(Live::Dict),
+            Node::Mat(w) => w.upgrade().map(Live::Mat),
+        })
+        .collect();
+    let mut index: HashMap<usize, usize, foldhash::fast::RandomState> = HashMap::default();
+    index.reserve(live.len());
+    for (i, l) in live.iter().enumerate() {
+        index.insert(l.addr(), i);
+    }
+    // references from outside the group: all of them (less the one held by
+    // `live` here), less the ones coming from the group's own containers
+    let mut outside: Vec<isize> = live.iter().map(|l| l.count() as isize - 1).collect();
+    for l in &live {
+        if !l.children(&mut |a| {
+            if let Some(&j) = index.get(&a) {
+                outside[j] -= 1;
+            }
+        }) {
+            // borrowed right now: in use, keep it
+            outside[index[&l.addr()]] = isize::MAX / 2;
+        }
+    }
+    // what is held from outside is alive, and so is everything it reaches
+    let mut alive = vec![false; live.len()];
+    let mut work: Vec<usize> = (0..live.len()).filter(|&i| outside[i] > 0).collect();
+    for &i in &work {
+        alive[i] = true;
+    }
+    while let Some(i) = work.pop() {
+        live[i].children(&mut |a| {
+            if let Some(&j) = index.get(&a) {
+                if !alive[j] {
+                    alive[j] = true;
+                    work.push(j);
+                }
+            }
+        });
+    }
+    let mut trash = Vec::new();
+    let mut kept = Vec::with_capacity(live.len());
+    for (i, l) in live.iter().enumerate() {
+        if alive[i] {
+            kept.push(l.weak());
+        } else {
+            l.empty(&mut trash);
+        }
+    }
+    drop(live);
+    drop(trash);
+    kept
+}
+
 /// A dictionary that remembers the order in which keys were first added.
 #[derive(Debug, Default)]
 pub struct Dict {
     entries: Vec<(Key, Value)>,
-    index: std::collections::HashMap<Key, usize>,
+    index: std::collections::HashMap<Key, usize, foldhash::fast::RandomState>,
 }
 
 impl Dict {
@@ -549,6 +1001,49 @@ pub fn format_real(r: f64) -> String {
         s + ".0"
     } else {
         s
+    }
+}
+
+/// Joins pieces of text into a new string value with a single allocation
+/// (building a `String` first and turning it into an `Rc<str>` takes two).
+pub(crate) fn joined_str(parts: &[&str]) -> Rc<str> {
+    let len: usize = parts.iter().map(|p| p.len()).sum();
+    let mut rc: Rc<[std::mem::MaybeUninit<u8>]> = Rc::new_uninit_slice(len);
+    let buf = Rc::get_mut(&mut rc).expect("a fresh Rc is unique");
+    let mut at = 0;
+    for p in parts {
+        for (dst, &b) in buf[at..at + p.len()].iter_mut().zip(p.as_bytes()) {
+            dst.write(b);
+        }
+        at += p.len();
+    }
+    // SAFETY: every byte was written above, so the slice is initialised; the
+    // bytes are whole UTF-8 strings one after another, so they are valid UTF-8,
+    // and str has the same layout as [u8]
+    unsafe { Rc::from_raw(Rc::into_raw(rc.assume_init()) as *const str) }
+}
+
+/// A value as text, as a string value: ints and strings without a temporary `String`.
+pub(crate) fn display_str(v: &Value) -> Rc<str> {
+    match v {
+        Value::Str(s) => s.clone(),
+        Value::Int(n) => {
+            let mut buf = [0u8; 20];
+            let mut at = buf.len();
+            let mut m = n.unsigned_abs();
+            loop {
+                at -= 1;
+                buf[at] = b'0' + (m % 10) as u8;
+                m /= 10;
+                if m == 0 {
+                    break;
+                }
+            }
+            // SAFETY: only ASCII digits were written
+            let digits = unsafe { std::str::from_utf8_unchecked(&buf[at..]) };
+            if *n < 0 { joined_str(&["-", digits]) } else { joined_str(&[digits]) }
+        }
+        other => display(other).into(),
     }
 }
 
@@ -928,6 +1423,7 @@ pub fn run(module: &Module, input: &mut dyn BufRead, output: &mut dyn Write) -> 
         prof: None,
         trace: None,
         debug: None,
+        gc: Gc::new(module.may_cycle),
     };
     #[cfg(feature = "jit")]
     if want_jit {
@@ -977,6 +1473,7 @@ pub fn run_traced(
         prof: None,
         trace: Some(lines),
         debug: None,
+        gc: Gc::new(module.may_cycle),
     };
     let result = vm.execute::<true>(input, output);
     let _ = output.flush();
@@ -1020,6 +1517,7 @@ pub fn run_debug<'m>(
         prof: None,
         trace: None,
         debug: Some(hook),
+        gc: Gc::new(module.may_cycle),
     };
     let result = vm.execute::<true>(input, output);
     let _ = output.flush();
@@ -1029,13 +1527,15 @@ pub fn run_debug<'m>(
     result
 }
 
-/// Runs the program counting how often each opcode executes, for the
-/// `--profile` flag. Returns the counts, most frequent first.
+/// Runs the program measuring where its time goes, for the `--profile` flag:
+/// the time of each function (its own, and with what it calls), how often it
+/// was called, and the time of each source line.
+/// It runs without the JIT, so the times are the interpreter's.
 pub fn run_profiled(
     module: &Module,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
-) -> Result<Vec<(&'static str, u64)>, Error> {
+) -> Result<Profile, Error> {
     let mut vm = Vm {
         module,
         #[cfg(feature = "jit")]
@@ -1059,9 +1559,10 @@ pub fn run_profiled(
         ready: VecDeque::new(),
         current: 0,
         channels: Vec::new(),
-        prof: Some(HashMap::new()),
+        prof: Some(Box::new(Prof::new(module.functions.len()))),
         trace: None,
         debug: None,
+        gc: Gc::new(module.may_cycle),
     };
     let result = vm.execute::<true>(input, output);
     let _ = output.flush();
@@ -1069,9 +1570,170 @@ pub fn run_profiled(
         vm.env.finish();
     }
     result?;
-    let mut counts: Vec<(&'static str, u64)> = vm.prof.unwrap().into_iter().collect();
-    counts.sort_by(|a, b| b.1.cmp(&a.1));
-    Ok(counts)
+    Ok(vm.prof.take().expect("a profile").report(module))
+}
+
+/// What `--profile` found. Times are in seconds.
+#[derive(Debug, Clone, Default)]
+pub struct Profile {
+    /// the whole run
+    pub total: f64,
+    /// every function that ran, slowest (own time) first
+    pub functions: Vec<FunctionTime>,
+    /// every source line that ran, slowest first
+    pub lines: Vec<LineTime>,
+    /// how many samples the times come from
+    pub samples: u64,
+    /// which opcodes the samples found running, most frequent first
+    pub ops: Vec<(&'static str, u64)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FunctionTime {
+    pub name: String,
+    pub calls: u64,
+    /// time spent in its own lines (built-in calls included)
+    pub own: f64,
+    /// own time plus the functions it called
+    pub total: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LineTime {
+    pub file: u16,
+    pub line: u32,
+    pub function: String,
+    pub time: f64,
+}
+
+/// The profiler's state. It samples: a second thread counts a beat in `due`
+/// every `SAMPLE_EVERY`, and the instruction loop, which only reads that
+/// counter, notes where the program is for every beat since its last look
+/// (a long built-in call can span many). The time a sample stands for
+/// goes to the instruction that was running when the flag went up (the one
+/// before the check, so a long built-in call is charged to its own line), to
+/// its function, and to every function waiting on the call stack. Calls are
+/// counted exactly, from the frames growing.
+struct Prof {
+    /// beats of the sampling thread so far, and how many were already taken
+    due: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    taken: u64,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    sampler: Option<std::thread::JoinHandle<()>>,
+    start: std::time::Instant,
+    /// where the last instruction ran: function, file, line, opcode
+    prev: (usize, u16, u32, &'static str),
+    depth: usize,
+    samples: u64,
+    own: Vec<u64>,
+    total: Vec<u64>,
+    calls: Vec<u64>,
+    seen: Vec<u64>,
+    lines: HashMap<(u16, u32), (u64, usize)>,
+    ops: HashMap<&'static str, u64>,
+}
+
+const SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_micros(100);
+
+impl Prof {
+    fn new(n_functions: usize) -> Prof {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::sync::Arc;
+        let due = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (d, st) = (due.clone(), stop.clone());
+        let sampler = std::thread::spawn(move || {
+            // a steady beat: each sample is due at a fixed time, so a late wake-up
+            // does not shift the ones after it
+            let t0 = std::time::Instant::now();
+            let mut k = 1u32;
+            while !st.load(Ordering::Relaxed) {
+                let at = t0 + SAMPLE_EVERY * k;
+                let now = std::time::Instant::now();
+                if at > now {
+                    let wait = at - now;
+                    if wait > std::time::Duration::from_micros(1500) {
+                        std::thread::sleep(wait - std::time::Duration::from_micros(1000));
+                        continue;
+                    }
+                    std::hint::spin_loop();
+                    std::thread::yield_now();
+                    continue;
+                }
+                d.fetch_add(1, Ordering::Relaxed);
+                k += 1;
+            }
+        });
+        Prof {
+            due,
+            taken: 0,
+            stop,
+            sampler: Some(sampler),
+            start: std::time::Instant::now(),
+            prev: (0, 0, 0, ""),
+            depth: 0,
+            samples: 0,
+            own: vec![0; n_functions],
+            total: vec![0; n_functions],
+            calls: vec![0; n_functions],
+            seen: vec![0; n_functions],
+            lines: HashMap::new(),
+            ops: HashMap::new(),
+        }
+    }
+
+    /// Takes `n` samples: the last instruction was running when they fell due.
+    #[cold]
+    #[inline(never)]
+    fn sample(&mut self, n: u64, frames: &[Frame]) {
+        self.samples += 1;
+        let (f, file, line, op) = self.prev;
+        self.own[f] += n;
+        *self.ops.entry(op).or_insert(0) += n;
+        if line != 0 {
+            self.lines.entry((file, line)).or_insert((0, f)).0 += n;
+        }
+        // every function on the stack is waiting on this one: once each, also
+        // when it is there more than once (recursion)
+        let mark = self.samples;
+        self.seen[f] = mark;
+        self.total[f] += n;
+        for fr in frames {
+            if self.seen[fr.func] != mark {
+                self.seen[fr.func] = mark;
+                self.total[fr.func] += n;
+            }
+        }
+    }
+
+    fn report(mut self, module: &Module) -> Profile {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(h) = self.sampler.take() {
+            let _ = h.join();
+        }
+        let wall = self.start.elapsed().as_secs_f64();
+        let per = wall / self.taken.max(1) as f64;
+        let name = |f: usize| if f == 0 { "(main program)".to_string() } else { module.functions[f].name.clone() };
+        let mut functions: Vec<FunctionTime> = (0..self.own.len())
+            .filter(|&f| self.calls[f] > 0)
+            .map(|f| FunctionTime {
+                name: name(f),
+                calls: self.calls[f],
+                own: self.own[f] as f64 * per,
+                total: self.total[f] as f64 * per,
+            })
+            .collect();
+        functions.sort_by(|a, b| b.own.total_cmp(&a.own).then(b.total.total_cmp(&a.total)));
+        let mut lines: Vec<LineTime> = self
+            .lines
+            .iter()
+            .map(|(&(file, line), &(n, f))| LineTime { file, line, function: name(f), time: n as f64 * per })
+            .collect();
+        lines.sort_by(|a, b| b.time.total_cmp(&a.time));
+        let mut ops: Vec<(&'static str, u64)> = self.ops.into_iter().collect();
+        ops.sort_by(|a, b| b.1.cmp(&a.1));
+        Profile { total: wall, samples: self.taken, functions, lines, ops }
+    }
 }
 
 struct Vm<'m> {
@@ -1106,8 +1768,10 @@ struct Vm<'m> {
     current: usize,
     /// inter-task channels
     channels: Vec<Channel>,
-    /// when profiling: how many times each opcode ran
-    prof: Option<HashMap<&'static str, u64>>,
+    /// when profiling: where the time goes
+    prof: Option<Box<Prof>>,
+    /// frees groups of objects that point at each other
+    gc: Gc,
     /// when tracing (`--trace`): the source lines of each file, for printing the
     /// line being executed
     trace: Option<Vec<Vec<String>>>,
@@ -1727,7 +2391,19 @@ impl<'m> Vm<'m> {
             // copy of this loop, so a normal run pays nothing for them
             if WATCH {
                 if let Some(p) = self.prof.as_mut() {
-                    *p.entry(op.name()).or_insert(0) += 1;
+                    let beats = p.due.load(std::sync::atomic::Ordering::Relaxed);
+                    if beats != p.taken {
+                        let n = beats - p.taken;
+                        p.taken = beats;
+                        p.sample(n, &self.frames);
+                    }
+                    let depth = self.frames.len();
+                    if depth > p.depth || p.calls[0] == 0 {
+                        p.calls[func] += 1;
+                    }
+                    p.depth = depth;
+                    let pos = m.functions[func].positions[ip - 1];
+                    p.prev = (func, pos.file, pos.line, op.name());
                 }
                 if let Some(files) = &self.trace {
                     let pos = m.functions[func].positions[ip - 1];
@@ -1823,10 +2499,8 @@ impl<'m> Vm<'m> {
                     put!(d, Value::Real(real(&reg!(a)) / y));
                 }
                 Op::Concat(d, a, b) => {
-                    let mut t = String::with_capacity(string(&reg!(a)).len() + string(&reg!(b)).len());
-                    t.push_str(string(&reg!(a)));
-                    t.push_str(string(&reg!(b)));
-                    reg!(d) = Value::Str(t.into());
+                    let t = joined_str(&[string(&reg!(a)), string(&reg!(b))]);
+                    reg!(d) = Value::Str(t);
                 }
                 Op::NegI(d, s) => match int(&reg!(s)).checked_neg() {
                     Some(n) => put!(d, Value::Int(n)),
@@ -1836,8 +2510,8 @@ impl<'m> Vm<'m> {
                 Op::Not(d, s) => put!(d, Value::Bool(!boolean(&reg!(s)))),
                 Op::ToReal(d, s) => put!(d, Value::Real(int(&reg!(s)) as f64)),
                 Op::ToStr(d, s) => {
-                    let t = display(&reg!(s));
-                    reg!(d) = Value::Str(t.into());
+                    let t = display_str(&reg!(s));
+                    reg!(d) = Value::Str(t);
                 }
                 Op::CmpI(c, d, a, b) => {
                     let r = compare(c, &int(&reg!(a)), &int(&reg!(b)));
@@ -1990,12 +2664,20 @@ impl<'m> Vm<'m> {
                     let (rows, cols) = (r as usize, c as usize);
                     let Some(data) = null_values(rows * cols) else { fail!(no_memory(rows * cols)) };
                     reg!(d) = Value::Matrix(Rc::new(RefCell::new(Matrix { rows, cols, data })));
+                    self.gc.watch(&reg!(d));
                 }
-                Op::NewList(d) => reg!(d) = Value::Seq(Rc::new(RefCell::new(Vec::new()))),
-                Op::NewDict(d) => reg!(d) = Value::Dict(Rc::new(RefCell::new(Dict::default()))),
+                Op::NewList(d) => {
+                    reg!(d) = Value::Seq(Rc::new(RefCell::new(Vec::new())));
+                    self.gc.watch(&reg!(d));
+                }
+                Op::NewDict(d) => {
+                    reg!(d) = Value::Dict(Rc::new(RefCell::new(Dict::default())));
+                    self.gc.watch(&reg!(d));
+                }
                 Op::NewSet(d) => reg!(d) = Value::Set(Rc::new(RefCell::new(Dict::default()))),
                 Op::NewObject(d, class, _n) => {
-                    let fields = m.class_fields[class as usize]
+                    let kinds = &m.class_fields[class as usize];
+                    let fields: Vec<Value> = kinds
                         .iter()
                         .map(|&kind| match kind {
                             1 => Value::Seq(Rc::new(RefCell::new(Vec::new()))),
@@ -2003,11 +2685,23 @@ impl<'m> Vm<'m> {
                             3 => Value::Int(0),
                             4 => Value::Real(0.0),
                             5 => Value::Bool(false),
-                            6 => Value::Str("".into()),
+                            6 => Value::Str(EMPTY_STR.with(|e| e.clone())),
                             _ => Value::Null,
                         })
                         .collect();
                     reg!(d) = Value::Object(Rc::new(RefCell::new(Obj { class: class as u16, fields })));
+                    if self.gc.on {
+                        // its list and dictionary fields too: a cycle can pass through them
+                        if let Value::Object(o) = &reg!(d) {
+                            let o = o.clone();
+                            for f in o.borrow().fields.iter() {
+                                if matches!(f, Value::Seq(_) | Value::Dict(_)) {
+                                    self.gc.watch(f);
+                                }
+                            }
+                        }
+                        self.gc.watch(&reg!(d));
+                    }
                 }
                 Op::GetField(d, o, slot) => {
                     if matches!(reg!(o), Value::Null) {
@@ -2437,6 +3131,35 @@ impl<'m> Vm<'m> {
                                 }
                             }
                         }
+                        Builtin::TaskMap => {
+                            let start = base + first as usize;
+                            let fidx = match &self.regs[start] {
+                                Value::Func(i) => *i as usize,
+                                _ => fail!("task.map needs a function to run"),
+                            };
+                            let items: Option<Vec<Plain>> = match &self.regs[start + 1] {
+                                Value::Seq(q) => q.borrow().iter().map(Plain::of).collect(),
+                                _ => None,
+                            };
+                            let Some(items) = items else { fail!("task.map needs a list of numbers, texts or bools") };
+                            let _ = output.flush();
+                            match parallel_map(m, fidx, items, &self.globals) {
+                                Ok((results, printed)) => {
+                                    if output.write_all(&printed).is_err() {
+                                        fail!("cannot write the output");
+                                    }
+                                    reg!(dst) = Value::Seq(Rc::new(RefCell::new(results)));
+                                }
+                                Err(msg) => fail!(msg),
+                            }
+                        }
+                        Builtin::TaskWorkers => {
+                            let n = int(&self.regs[base + first as usize]);
+                            if !(0..=1024).contains(&n) {
+                                fail!("task.workers takes a number of threads from 1 to 1024, or 0 for one per core");
+                            }
+                            WORKERS.store(n as usize, std::sync::atomic::Ordering::Relaxed);
+                        }
                         Builtin::TaskHas => {
                             let start = base + first as usize;
                             let has = match self.regs[start] {
@@ -2588,6 +3311,54 @@ mod tests {
     use crate::bytecode::{Cmp, Function, Module, Op::*};
     use crate::errors::Pos;
 
+    fn object(fields: usize) -> Rc<RefCell<Obj>> {
+        Rc::new(RefCell::new(Obj { class: 0, fields: vec![Value::Null; fields] }))
+    }
+
+    #[test]
+    fn cycle_collector_frees_cycles_and_keeps_what_is_used() {
+        let mut gc = Gc { on: true, young: Vec::new(), old: Vec::new(), old_base: 0 };
+        // garbage: a <-> b, and c -> list -> c, held by nothing else
+        let (a, b, c) = (object(1), object(1), object(1));
+        let list = Rc::new(RefCell::new(vec![Value::Object(c.clone())]));
+        a.borrow_mut().fields[0] = Value::Object(b.clone());
+        b.borrow_mut().fields[0] = Value::Object(a.clone());
+        c.borrow_mut().fields[0] = Value::Seq(list.clone());
+        // alive: x <-> y, held from outside through x; z only through a
+        // dictionary that is held from outside
+        let (x, y, z) = (object(1), object(1), object(1));
+        x.borrow_mut().fields[0] = Value::Object(y.clone());
+        y.borrow_mut().fields[0] = Value::Object(x.clone());
+        z.borrow_mut().fields[0] = Value::Object(z.clone());
+        let mut d = Dict::default();
+        d.set(Key::Str("z".into()), Value::Object(z.clone()));
+        let dict = Rc::new(RefCell::new(d));
+        for v in [&a, &b, &c, &x, &y, &z] {
+            gc.watch(&Value::Object((*v).clone()));
+        }
+        gc.watch(&Value::Seq(list.clone()));
+        gc.watch(&Value::Dict(dict.clone()));
+        let weak = |r: &Rc<RefCell<Obj>>| Rc::downgrade(r);
+        let (wa, wb, wc, wl) = (weak(&a), weak(&b), weak(&c), Rc::downgrade(&list));
+        let (wy, wz) = (weak(&y), weak(&z));
+        drop((a, b, c, list, y, z));
+        // reference counting alone frees none of them
+        assert!(wa.upgrade().is_some() && wc.upgrade().is_some());
+        gc.collect_all();
+        assert!(wa.upgrade().is_none() && wb.upgrade().is_none(), "a <-> b was not freed");
+        assert!(wc.upgrade().is_none() && wl.upgrade().is_none(), "c -> list -> c was not freed");
+        assert!(wy.upgrade().is_some(), "y is reached from x, which is in use");
+        assert!(wz.upgrade().is_some(), "z is reached from a dictionary in use");
+        assert_eq!(gc.watched(), 4, "x, y, z and the dictionary stay watched");
+        // a container borrowed right now counts as in use
+        let held = x.borrow();
+        drop(held);
+        drop((x, dict));
+        gc.collect_all();
+        assert!(wy.upgrade().is_none() && wz.upgrade().is_none());
+        assert_eq!(gc.watched(), 0);
+    }
+
     /// Runs one main function. Instruction k reports errors at line k + 1.
     pub(crate) fn run_code(code: Vec<Op>, n_regs: u16, strings: &[&str], input: &str) -> Result<String, Error> {
         let positions = (0..code.len()).map(|k| Pos::new(k as u32 + 1, 0, 0)).collect();
@@ -2599,6 +3370,7 @@ mod tests {
             vtable: vec![],
             class_parents: vec![],
             jit: false,
+            may_cycle: false,
         };
         let mut out = Vec::new();
         run(&module, &mut input.as_bytes(), &mut out)?;
@@ -2785,6 +3557,7 @@ mod tests {
             vtable: vec![],
             class_parents: vec![],
             jit: false,
+            may_cycle: false,
         }
     }
 

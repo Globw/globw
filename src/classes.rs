@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::checker::is_builtin_name;
+use crate::checker::is_reserved_name;
 use crate::errors::{Error, Pos};
 use crate::tir::{self, dict_of, list_of, ClassInfo, Type};
 
@@ -27,7 +27,7 @@ pub fn lower(prog: &mut Program) -> Result<(), Vec<Error>> {
     // 0. enums: their names and values, installed before any type is resolved
     let mut enums: Vec<(String, Vec<String>)> = Vec::new();
     for e in &prog.enums {
-        if is_builtin_name(&e.name) || is_base_type_word(&e.name) {
+        if is_reserved_name(&e.name) || is_base_type_word(&e.name) {
             errors.push(Error::new(e.pos, format!("\"{}\" is a reserved name: choose another for the enum", e.name)));
             continue;
         }
@@ -50,7 +50,7 @@ pub fn lower(prog: &mut Program) -> Result<(), Vec<Error>> {
     // 1. class ids, with name checks
     let mut ids: HashMap<String, u16> = HashMap::new();
     for c in &classes {
-        if is_builtin_name(&c.name) || is_base_type_word(&c.name) {
+        if is_reserved_name(&c.name) || is_base_type_word(&c.name) {
             errors.push(Error::new(c.pos, format!("\"{}\" is a reserved name: choose another for the class", c.name)));
         } else if ids.insert(c.name.clone(), ids.len() as u16).is_some() {
             errors.push(Error::new(c.pos, format!("class \"{}\" is defined twice", c.name)));
@@ -149,7 +149,7 @@ pub fn lower(prog: &mut Program) -> Result<(), Vec<Error>> {
                     None => methods.push((mname.clone(), *mindex)),
                 }
             }
-            infos[ci] = Some(ClassInfo { name, parent, fields, methods });
+            infos[ci] = Some(ClassInfo { name, parent, fields, methods, init: None });
             progress = true;
         }
         if infos.iter().all(Option::is_some) {
@@ -164,7 +164,57 @@ pub fn lower(prog: &mut Program) -> Result<(), Vec<Error>> {
             break;
         }
     }
-    let infos: Vec<ClassInfo> = infos.into_iter().flatten().collect();
+    let mut infos: Vec<ClassInfo> = infos.into_iter().flatten().collect();
+
+    // 2c. the fields' first values (`x as int = 3`): for each class a hidden
+    // method that sets them, the parent's fields first, run by `new` before
+    // the constructor
+    if infos.len() == n {
+        let own_inits: Vec<Vec<Stmt>> = classes
+            .iter()
+            .map(|c| {
+                c.fields
+                    .iter()
+                    .filter_map(|d| {
+                        let value = d.default.clone()?;
+                        let me = Expr { kind: ExprKind::Var("self".to_string()), pos: d.pos };
+                        let target = Expr { kind: ExprKind::Field(Box::new(me), d.name.clone()), pos: d.pos };
+                        Some(Stmt { kind: StmtKind::SetMember(target, value), pos: d.pos })
+                    })
+                    .collect()
+            })
+            .collect();
+        for ci in 0..n {
+            // the chain of classes from the oldest ancestor down to this one
+            let mut chain = vec![ci];
+            while let Some(p) = parent_of[*chain.last().unwrap()] {
+                chain.push(p as usize);
+            }
+            let body: Vec<Stmt> = chain.iter().rev().flat_map(|&k| own_inits[k].clone()).collect();
+            if body.is_empty() {
+                continue;
+            }
+            let c = &classes[ci];
+            let self_param = Decl {
+                name: "self".to_string(),
+                shape: Shape::Scalar,
+                ty: tir::BaseType::Int,
+                full: Type::Object(ci as u16),
+                default: None,
+                pos: c.pos,
+            };
+            infos[ci].init = Some(prog.subprograms.len());
+            prog.subprograms.push(Subprogram {
+                name: format!("{}{}(fields)", c.name, SEP),
+                is_function: false,
+                params: vec![self_param],
+                ret: None,
+                locals: Vec::new(),
+                body,
+                pos: c.pos,
+            });
+        }
+    }
 
     // 3. link class-named types everywhere else
     for d in prog.globals.iter_mut().chain(&mut prog.locals) {

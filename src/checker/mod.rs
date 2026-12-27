@@ -23,6 +23,20 @@ pub fn is_builtin_name(name: &str) -> bool {
     BUILTINS.contains(&name) || crate::builtins::lookup(name).is_some()
 }
 
+/// Names a program cannot give to its own variables, functions, classes or
+/// enums: only the core statements of the language. Any other built-in name
+/// can be reused, and the program's own definition then wins, so a function
+/// added to the standard library later never breaks a program that already
+/// uses its name. (New built-ins go into modules anyway, since Globw 1.0.)
+pub fn is_reserved_name(name: &str) -> bool {
+    BUILTINS.contains(&name)
+}
+
+/// A call written by the module stage as `__b.name`: the built-in `name`, also
+/// where the program has a function of that name (a module calling `sum`
+/// while the main program defines its own `sum`).
+pub(crate) const FORCE_BUILTIN: &str = "__b.";
+
 /// A variable as the checker sees it. For arrays, matrices and lists `ty`
 /// is the element type.
 #[derive(Debug, Clone)]
@@ -181,7 +195,7 @@ impl<'p> Checker<'p> {
         let prog = self.prog;
         let mut functions = HashSet::new();
         for s in &prog.subprograms {
-            if is_builtin_name(&s.name) {
+            if is_reserved_name(&s.name) {
                 self.errors.push(Error::new(s.pos, format!("\"{}\" is a built-in name: choose another one", s.name)));
             } else if !functions.insert(s.name.clone()) {
                 self.errors.push(Error::new(s.pos, format!("function \"{}\" is defined twice", s.name)));
@@ -212,7 +226,7 @@ impl<'p> Checker<'p> {
         for &(name, pos) in names {
             let message = if !seen.insert(name) {
                 format!("\"{}\" is declared twice", name)
-            } else if is_builtin_name(name) {
+            } else if is_reserved_name(name) {
                 format!("\"{}\" is a built-in name: choose another one", name)
             } else if functions.contains(name) {
                 format!("\"{}\" is already the name of a function", name)

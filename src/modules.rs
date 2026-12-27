@@ -205,7 +205,7 @@ fn merge(mut modules: Vec<Module>, by_name: &HashMap<String, usize>) -> Result<P
     for (k, m) in modules.iter().enumerate().skip(1) {
         let decls = m.program.globals.iter().map(|d| (&d.name, d.pos));
         for (name, pos) in decls.chain(m.program.subprograms.iter().map(|s| (&s.name, s.pos))) {
-            if is_builtin_name(name) {
+            if crate::checker::is_reserved_name(name) {
                 errors.push(Error::new(pos, format!("\"{}\" is a built-in name: choose another one", name)));
             } else if name.starts_with("__") {
                 errors.push(Error::new(pos, "names starting with __ are reserved"));
@@ -442,6 +442,10 @@ impl Scope<'_> {
             let (m, original) = (*m, original.clone());
             self.used(m);
             return t.qualified(m, &original);
+        }
+        if k != 0 && call && t.defines(0, name) && is_builtin_name(name) {
+            // the main program reuses a built-in's name; this module means the built-in
+            return format!("{}{}", crate::checker::FORCE_BUILTIN, name);
         }
         if k != 0 && t.defines(0, name) && !is_builtin_name(name) {
             // the merged program would find the main program's own name

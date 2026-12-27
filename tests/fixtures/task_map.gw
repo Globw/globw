@@ -1,0 +1,46 @@
+' task.map runs a function on every element of a list, on several cores, and
+' gives back the results in the list's order; what the function prints comes
+' out in that order too. The function sees the simple global variables.
+import task
+global variables:
+    factor as int = 3
+    label as string = "x"
+variables:
+    numbers, squares, odd as list of int
+    words, tags as list of string
+    halves as list of float
+    i as int
+
+function square(n as int) as int
+    return n * n * factor
+end
+
+function tag(w as string) as string
+    output(label, w)
+    return uppercase(w) + "!"
+end
+
+function half(n as int) as float
+    return n / 2
+end
+
+function check(n as int) as int
+    if(n == 70)
+        fail("seventy is not allowed")
+    end
+    return n
+end
+
+for(i from 1 to 1000)
+    append(numbers, i)
+end
+squares = task.map(square, numbers)
+output(length(squares), " ", squares[1], " ", squares[1000])
+task.workers(2)
+words = ["a", "b", "c", "d", "e"]
+tags = task.map(tag, words)
+output(join(tags, " "))
+task.workers(0)
+halves = task.map(half, [1, 2, 3])
+output(halves)
+odd = task.map(check, numbers)
