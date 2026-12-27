@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.8 — unreleased
+## 0.1.8 — 2026-12-27
 
 - **A first value in the declaration**: `count as int = 0`. With several names
   the values go in order, `a, b as int = 10, 2`, or one value for all,
